@@ -42,6 +42,7 @@
   <div class="tabs" id="tabs" role="tablist">
     <button class="tab on" data-tab="video" role="tab" aria-selected="true">链接下载</button>
     <button class="tab" data-tab="music" role="tab" aria-selected="false">搜索</button>
+    <button class="tab" data-tab="creator" role="tab" aria-selected="false">合集 / 主页</button>
   </div>
 
   <div class="composer" id="composer">
@@ -144,6 +145,31 @@
     </div>
     <div class="mresults" id="mResults"></div>
     <div class="mhint" id="mMovieHint" hidden></div>
+  </div>
+
+  <!-- 合集 / 主页：搜创作者名字，或贴主页 / 合集链接，展开勾选批量下 -->
+  <div class="music" id="creatorPanel" hidden>
+    <div class="csearch">
+      <input id="cQuery" placeholder="搜创作者名字，或粘贴 B站 / 抖音 / 小红书 / YouTube 主页、合集链接"
+             autocomplete="off" spellcheck="false">
+      <button id="cGo">查找</button>
+    </div>
+    <div class="cchips" id="cChips" hidden>
+      <button type="button" class="chip on" data-o="pubdate">最新发布</button>
+      <button type="button" class="chip" data-o="click">最多播放</button>
+      <input id="cKw" placeholder="在这个号的视频里筛选（可选）" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="mhint" id="cHint"></div>
+    <div class="mbar" id="cBar" hidden>
+      <label class="mcheck">
+        <input type="checkbox" id="cAll">
+        <span>全选</span>
+      </label>
+      <span class="mcount" id="cCount"></span>
+      <button type="button" class="c-invert" id="cInvert">反选</button>
+      <button id="cBatch" disabled>下载所选</button>
+    </div>
+    <div class="mresults" id="cResults"></div>
   </div>
 
   <!-- 没有任务时整块不出现，免得空占一屏还带出滚动条 -->

@@ -31,7 +31,7 @@ CODE_FILES = [
     "books.py", "sph.py", "music.py", "suno.py", "suno_aes.py", "netdisk.py",
     "hls.py", "login.py", "search.py", "movies.py", "recognize.py",
     "sources.py", "aggregate.py", "intent.py", "paths.py", "updater.py",
-    "bt.py", "cms.py",
+    "bt.py", "cms.py", "creator.py",
     "picker.py", "picker_win.py", "version.txt", "README.md", "LICENSE",
     "requirements.txt", "start.bat", "诊断.bat", "启动.command", "package.json",
 ]

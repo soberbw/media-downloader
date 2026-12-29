@@ -41,7 +41,7 @@ import login as login_mod  # noqa: E402
 import picker  # noqa: E402
 import updater as updater_mod  # noqa: E402
 
-APP_VERSION = "1.24.25"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
+APP_VERSION = "1.24.26"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
 UPDATE_REPO = "soberbw/media-downloader"
 
 # 识曲上传的上限（base64 长度）。20MB 原文件约 27MB base64，够一段音频了。
@@ -1090,6 +1090,50 @@ class Handler(BaseHTTPRequestHandler):
                             "skipped": [], "batches": []})
                 return
             self._json(core.add_blocks(MANAGER, blocks))
+
+        elif p == "/api/creator/resolve":
+            # 创作者主页 / 合集：搜名字给候选号，贴链接直接列作品（分页）
+            import creator as creator_mod
+            try:
+                r = creator_mod.resolve(
+                    str(data.get("q") or "").strip(), CFG,
+                    cursor=data.get("cursor") or "",
+                    limit=data.get("limit") or 30,
+                    order=str(data.get("order") or "pubdate"),
+                    keyword=str(data.get("keyword") or ""),
+                    refresh=bool(data.get("refresh")))
+            except Exception as e:
+                r = {"ok": False, "error": "列举失败：" + str(e)[:140],
+                     "mode": "videos", "items": []}
+            self._json(r)
+
+        elif p == "/api/creator/download":
+            # 把勾选的作品一次性入队，保留每条的标题 / 封面 / 作者
+            items = data.get("items")
+            if not isinstance(items, list):
+                self._json({"ok": False, "error": "没收到作品列表", "added": [], "skipped": []})
+                return
+            urls, hints = [], {}
+            for it in items[:1000]:
+                if not isinstance(it, dict):
+                    continue
+                u = str(it.get("url") or "").strip()
+                if not u.startswith(("http://", "https://")):
+                    continue
+                if u in hints:
+                    continue
+                urls.append(u)
+                hints[u] = {
+                    "title": str(it.get("title") or "")[:160],
+                    "thumb": str(it.get("thumb") or it.get("cover") or "")[:500],
+                    "author": str(it.get("author") or "")[:80],
+                }
+            if not urls:
+                self._json({"ok": False, "error": "先勾选要下载的作品", "added": [], "skipped": []})
+                return
+            r = core.add_blocks(MANAGER, [{"text": "\n".join(urls), "hints": hints}])
+            r["count"] = len(r.get("added") or [])
+            self._json(r)
 
         elif p == "/api/cms/probe":
             # 探活：真搜一次，回耗时和条数。只连用户自己填的地址，不内置任何采集站

@@ -2660,16 +2660,27 @@ def add_blocks(manager, blocks):
         hint_thumb = (b.get("thumb") or "").strip() if len(usable) == 1 else ""
         # 浏览器扩展嗅探时会把页面地址带过来当 Referer。多条链接共用同一个
         # Referer 会张冠李戴，所以同样只在单条时生效；不是 http(s) 的一律丢掉
-        hint_ref = (b.get("referer") or "").strip() if len(usable) == 1 else ""
-        if hint_ref and not hint_ref.lower().startswith(("http://", "https://")):
-            hint_ref = ""
+        block_ref = (b.get("referer") or "").strip() if len(usable) == 1 else ""
+        # 合集批量下载：每条链接各自带标题 / 封面 / 作者，卡片一进队就有真名字和缩略图
+        hints = b.get("hints")
+        if not isinstance(hints, dict):
+            hints = {}
         batch = manager.next_batch()
         n = 0
         for u, pname, mtitle, martist in usable:
-            if mtitle or martist or hint_title or hint_thumb or hint_ref:
-                t, msg = manager.add(u, batch, title=mtitle or hint_title,
-                                     title_hint="" if mtitle else hint_title, author=martist,
-                                     thumb=hint_thumb, referer=hint_ref)
+            h = hints.get(u)
+            if not isinstance(h, dict):
+                h = {}
+            title = mtitle or str(h.get("title") or "").strip() or hint_title
+            author = martist or str(h.get("author") or "").strip()
+            thumb = str(h.get("thumb") or "").strip() or hint_thumb
+            hint_ref = str(h.get("referer") or "").strip() or block_ref
+            if hint_ref and not hint_ref.lower().startswith(("http://", "https://")):
+                hint_ref = ""
+            if title or author or thumb or hint_ref:
+                t, msg = manager.add(u, batch, title=title,
+                                     title_hint="" if mtitle else (hint_title or str(h.get("title") or "").strip()),
+                                     author=author, thumb=thumb, referer=hint_ref)
             else:
                 t, msg = manager.add(u, batch)
             if not t:

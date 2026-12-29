@@ -344,18 +344,22 @@ header {
    之前是「高度按内容、整块压到底边」，于是切筛选（3 条 → 1 条）时
    块子的下沿钉着窗口底、上沿只能往上跑，标题和卡片一次窜两百像素。
    现在托架高度写死，行数变化只发生在托架内部，标题/卡片一动不动。 */
-body.tab-music .music {
+body.tab-music .music,
+body.tab-creator .music {
   flex: 1 1 0;
   min-height: 0;
 }
 /* 主视觉是上面的搜索结果，任务区只占两张卡的位置（含标题行，202px），
    再多就在任务区里自己滚。高度仍然写死，切筛选时标题和卡片不动。 */
-body.tab-music .tasks-block {
+body.tab-music .tasks-block,
+body.tab-creator .tasks-block {
   flex: 0 0 auto;
   height: 202px;
   min-height: 0;
   margin-top: 16px;
 }
+/* 合集页主要看作品列表，任务托架收成一张卡的高度，把空间让给勾选列表 */
+body.tab-creator .tasks-block { height: 148px; }
 
 .list-head {
   display: flex;
@@ -1897,7 +1901,8 @@ button:focus-visible,
 @media (max-width: 600px) {
   .list-head .lh-right { width: 100%; }
   /* 窄窗标题行固定占两行，任务区补回标题多出来的高度，仍是两张卡 */
-  body.tab-music .tasks-block { height: 228px; }
+  body.tab-music .tasks-block,
+  body.tab-creator .tasks-block { height: 228px; }
 }
 
 /* 窗口很矮时退回整页滚动，否则固定区域会把内容挤没 */
@@ -1907,7 +1912,8 @@ button:focus-visible,
   .wrap { height: auto; min-height: 100%; }
   .mresults, #tasks { flex: 0 1 auto; max-height: 48vh; }
   /* 整页滚动时高度百分比没有参照，退回按内容排 */
-  body.tab-music .tasks-block { flex: 0 0 auto; height: auto; }
+  body.tab-music .tasks-block,
+  body.tab-creator .tasks-block { flex: 0 0 auto; height: auto; }
 }
 
 /* ---------- 视频 / 音乐 切换 ---------- */
@@ -2004,6 +2010,8 @@ body.tab-switching .task { background: rgba(255, 255, 255, .44) !important; }
 }
 
 .msearch,
+.csearch,
+.cchips,
 .mplats,
 .mhint,
 .mbar { flex: 0 0 auto; }
@@ -2060,9 +2068,11 @@ body.tab-switching .task { background: rgba(255, 255, 255, .44) !important; }
   color: var(--surface);
 }
 
-.msearch { display: flex; gap: 8px; align-items: center; }
+.msearch,
+.csearch { display: flex; gap: 8px; align-items: center; }
 .msearch select,
-.msearch input {
+.msearch input,
+.csearch input {
   height: 38px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -2075,16 +2085,20 @@ body.tab-switching .task { background: rgba(255, 255, 255, .44) !important; }
   padding: 0 8px;
   font-size: 13px;
 }
-.msearch input {
+.msearch input,
+.csearch input {
   flex: 1;
   min-width: 0;
   padding: 0 12px;
   font-size: 14px;
 }
-.msearch input::placeholder { color: var(--hint); }
+.msearch input::placeholder,
+.csearch input::placeholder { color: var(--hint); }
 .msearch input:focus,
+.csearch input:focus,
 .msearch select:focus { outline: none; border-color: #cfcac4; }
-.msearch button {
+.msearch button,
+.csearch button {
   flex: 0 0 auto;
   height: 38px;
   padding: 0 18px;
@@ -2096,8 +2110,10 @@ body.tab-switching .task { background: rgba(255, 255, 255, .44) !important; }
   font-size: 13px;
   cursor: pointer;
 }
-.msearch button:hover { opacity: .88; }
-.msearch button:disabled { opacity: .45; cursor: default; }
+.msearch button:hover,
+.csearch button:hover { opacity: .88; }
+.msearch button:disabled,
+.csearch button:disabled { opacity: .45; cursor: default; }
 
 /* 听歌识曲：搜索框右边一个小图标按钮，别做成「搜索」那种黑底大块 */
 .msearch .mrec-btn {
@@ -2941,6 +2957,192 @@ body.playing #tasks { padding-bottom: 54px; }
   cursor: default;
   opacity: 1;
 }
+
+/* ---------- 合集 / 主页 ---------- */
+.cchips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+}
+.cchips .chip {
+  height: 26px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.cchips .chip.on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
+}
+.cchips input {
+  flex: 1 1 170px;
+  min-width: 110px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--text);
+}
+.cchips input::placeholder { color: var(--hint); }
+.cchips input:focus { outline: none; border-color: #cfcac4; }
+
+#cInvert {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 12px;
+  border-radius: 8px;
+}
+#cInvert:hover { background: var(--line-soft); }
+
+.chead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  margin-bottom: 4px;
+  border-radius: 10px;
+  background: var(--line-soft);
+}
+.chead .cav {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--surface);
+}
+.chead .cav:empty::after {
+  content: "\1F464";
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-size: 15px;
+  color: var(--hint);
+}
+.chead .cinfo { flex: 1; min-width: 0; }
+.chead .cname {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chead .csub {
+  font-size: 11.5px;
+  color: var(--hint);
+  margin-top: 2px;
+}
+.chead .copen {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--text-2);
+  text-decoration: none;
+  padding: 4px 8px;
+  border-radius: 7px;
+}
+.chead .copen:hover { background: var(--surface); }
+
+.ccard {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px;
+  border-radius: 10px;
+}
+.ccard:hover { background: var(--line-soft); }
+.ccard .cav {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--line-soft);
+}
+.ccard .cav:empty::after {
+  content: "\1F464";
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-size: 17px;
+  color: #c9c4be;
+}
+.ccard .cinfo { flex: 1; min-width: 0; }
+.ccard .cname {
+  font-size: 13.5px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ccard .csub {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ccard .cgo {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--on-ink);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ccard .cgo:hover { opacity: .88; }
+
+.cmore-row {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.cmore {
+  padding: 7px 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.cmore:hover { background: var(--line-soft); color: var(--text); }
+.cmore:disabled { opacity: .55; cursor: default; }
+
+.msong .cov img { pointer-events: none; }
+.msong .t a {
+  color: inherit;
+  text-decoration: none;
+}
+.msong .t a:hover { text-decoration: underline; }
+
+.pill.quick {
+  cursor: pointer;
+  border: 1px solid currentColor;
+}
+.pill.quick:hover { opacity: .82; }
 
 /* 自绘勾选框：原生那个在 15px 下太糙 */
 .msong .mpick,

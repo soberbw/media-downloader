@@ -254,6 +254,30 @@ function renderDetected(urls) {
   el.className = "pill total";
   el.textContent = `共 ${urls.length} 条`;
   box.appendChild(el);
+  const home = urls.find(isCreatorHome);
+  if (home) {
+    const jump = document.createElement("span");
+    jump.className = "pill quick";
+    jump.textContent = "展开主页全部作品 →";
+    jump.title = "切到「合集 / 主页」，列出这个号的全部作品供勾选";
+    jump.onclick = () => openCreatorHome(home);
+    box.appendChild(jump);
+  }
+}
+
+function isCreatorHome(url) {
+  let u;
+  try { u = new URL(url); } catch (e) { return false; }
+  const h = u.hostname.toLowerCase(), p = u.pathname;
+  if (h.endsWith("bilibili.com")) {
+    return /^\/space\/\d+/.test(p) || /^\/\d+(?:\/video)?\/?$/.test(p)
+      || /\/lists\/\d+/.test(p) || p.includes("/favlist");
+  }
+  if (h.endsWith("douyin.com")) return /^\/user\/MS4wLjAB/.test(p);
+  if (h.endsWith("xiaohongshu.com")) return p.includes("/user/profile/");
+  if (h.endsWith("youtube.com")) return /^\/(@|channel\/|c\/|playlist)/.test(p);
+  if (h.endsWith("weibo.com")) return /^\/u\/\d+/.test(p);
+  return false;
 }
 
 function fmtSize(b) {
@@ -1022,6 +1046,12 @@ async function warnOverseas(urls) {
 }
 
 async function submitBlocks(blocks, localUrls) {
+  // 贴的是创作者主页 / 合集链接：直接切到「合集 / 主页」列作品，别报「不是单个视频」
+  const pasted = (blocks || []).flatMap((b) => urlsIn(b.text || ""));
+  if (pasted.length === 1 && isCreatorHome(pasted[0])) {
+    openCreatorHome(pasted[0]);
+    return;
+  }
   // 请求正忙时保留手动粘贴的内容，下次可以直接提交。
   if (inflight > 0) {
     if (localUrls && localUrls.length) restoreLinkDraft(blocks);
@@ -2087,12 +2117,13 @@ function animatePanelIn(el) {
     setTimeout(() => el.classList.remove("tab-enter"), 260);
   }
 }
+const TAB_PANELS = { video: "#composer", music: "#musicPanel", creator: "#creatorPanel" };
 function clearTabAnim() {
   tabSeq++;
   tabTimers.forEach(clearTimeout);
   tabTimers = [];
   document.body.classList.remove("tab-switching");
-  ["#composer", "#musicPanel"].forEach((s) => resetPanel($(s)));
+  Object.values(TAB_PANELS).forEach((s) => resetPanel($(s)));
 }
 function later(fn, ms) {
   const seq = tabSeq;
@@ -2111,8 +2142,10 @@ function syncTabIndicator(m) {
 }
 
 function applyTab(m, instant) {
-  const box = $("#composer");
-  const mus = $("#musicPanel");
+  const panels = {};
+  Object.keys(TAB_PANELS).forEach((k) => { panels[k] = $(TAB_PANELS[k]); });
+  const was = tabMode;
+  const hadAny = Object.values(panels).some((e) => e && !e.hidden);
 
   // 按钮和下滑线先动，视觉上先给反馈；面板内容随后再换
   tabMode = m;
@@ -2125,14 +2158,14 @@ function applyTab(m, instant) {
   syncTabIndicator(m);
   clearTabAnim();
 
-  const visibleVideo = !!(box && !box.hidden);
-  const visibleMusic = !!(mus && !mus.hidden);
-  const animate = !instant && !reduceMotion() &&
-    ((m === "music" && visibleVideo) || (m === "video" && visibleMusic));
+  const animate = !instant && !reduceMotion() && hadAny && was !== m;
 
   const focusIn = () => {
     if (m === "music") {
       const q = $("#mQuery");
+      if (q) q.focus();
+    } else if (m === "creator") {
+      const q = $("#cQuery");
       if (q) q.focus();
     } else if (!touchOnly && input) {
       input.focus();
@@ -2142,13 +2175,15 @@ function applyTab(m, instant) {
   // 显隐一次到位，中间不再有「旧面板淡出、105ms 后才换」的窗口期。
   // 换面板的那一帧就是终态，任何一步被打断都不会留下看不见的面板。
   document.body.classList.toggle("tab-music", m === "music");
-  if (box) box.hidden = m !== "video";
-  if (mus) mus.hidden = m !== "music";
-  const inEl = m === "music" ? mus : box;
+  document.body.classList.toggle("tab-creator", m === "creator");
+  Object.keys(panels).forEach((k) => {
+    if (panels[k]) panels[k].hidden = k !== m;
+  });
+  const inEl = panels[m];
 
   if (!animate) {
     resetPanel(inEl);
-    if (m === "music") later(focusIn, 60);
+    if (m !== "video") later(focusIn, 60);
     else focusIn();
     return;
   }
@@ -2169,9 +2204,8 @@ function applyTab(m, instant) {
    看不见的状态。窗口重新获得焦点时对一次账，不对就当场纠正——
    用户不用再点一下才恢复。 */
 function healTabView() {
-  const box = $("#composer");
-  const mus = $("#musicPanel");
-  const inEl = tabMode === "music" ? mus : box;
+  const els = Object.values(TAB_PANELS).map((s) => $(s));
+  const inEl = $(TAB_PANELS[tabMode] || TAB_PANELS.video);
   if (!inEl) return;
   let bad = inEl.hidden;
   try {
@@ -2179,10 +2213,13 @@ function healTabView() {
     bad = bad || parseFloat(getComputedStyle(inEl).opacity) < 0.6;
   } catch (e) {}
   if (!bad) return;
-  [box, mus].forEach(resetPanel);
+  els.forEach(resetPanel);
   document.body.classList.toggle("tab-music", tabMode === "music");
-  if (box) box.hidden = tabMode !== "video";
-  if (mus) mus.hidden = tabMode !== "music";
+  document.body.classList.toggle("tab-creator", tabMode === "creator");
+  Object.keys(TAB_PANELS).forEach((k) => {
+    const el = $(TAB_PANELS[k]);
+    if (el) el.hidden = k !== tabMode;
+  });
   document.body.classList.remove("tab-switching");
   // 强制一次重排，把合成层里的旧帧丢掉
   void inEl.offsetWidth;
@@ -2214,10 +2251,11 @@ window.addEventListener("resize", snapTabIndicator);
    空的错位。这里同步好，不播动画、不改焦点（别抢走刚打开的初始聚焦）。 */
 (function initTabView() {
   document.body.classList.toggle("tab-music", tabMode === "music");
-  const box = $("#composer");
-  const mus = $("#musicPanel");
-  if (box) box.hidden = tabMode !== "video";
-  if (mus) mus.hidden = tabMode !== "music";
+  document.body.classList.toggle("tab-creator", tabMode === "creator");
+  Object.keys(TAB_PANELS).forEach((k) => {
+    const el = $(TAB_PANELS[k]);
+    if (el) el.hidden = k !== tabMode;
+  });
   document.querySelectorAll("#tabs .tab").forEach((b) => {
     const on = b.dataset.tab === tabMode;
     b.classList.toggle("on", on);
@@ -4432,6 +4470,352 @@ if ($("#clearHist")) {
   };
 }
 
+/* ================= 合集 / 主页：搜创作者、列作品、勾选批量下载 ================= */
+let cMode = "";            // "creators" | "videos" | ""
+let cItems = [];
+let cCreators = [];
+let cSel = new Set();
+let cCreator = null;
+let cCursor = "";
+let cHasMore = false;
+let cTotal = 0;
+let cOrder = "pubdate";
+let cKeyword = "";
+let cQueryText = "";
+let cSeq = 0;              // 请求序号：点得快时只认最后一次，别让迟到的结果盖回去
+let cLoading = false;
+
+function fmtFans(n) {
+  n = +n || 0;
+  if (n >= 10000) return (n / 10000).toFixed(n >= 100000 ? 0 : 1) + " 万";
+  return String(n);
+}
+
+function creatorImg(u) {
+  return u ? imgUrl(u) : "";
+}
+
+function cHeadHTML() {
+  const c = cCreator || {};
+  const sub = [c.platform_name || "B站",
+               c.fans ? fmtFans(c.fans) + " 粉丝" : "",
+               cTotal ? "共 " + cTotal + " 条" : ""].filter(Boolean).join(" · ");
+  return '<div class="chead">' +
+    (c.avatar
+      ? '<img class="cav" src="' + esc(creatorImg(c.avatar)) + '" alt="">'
+      : '<span class="cav"></span>') +
+    '<div class="cinfo"><div class="cname">' + esc(c.name || "作品列表") + '</div>' +
+    '<div class="csub">' + esc(sub) + '</div></div>' +
+    (c.url ? '<a class="copen" href="' + esc(c.url) + '" target="_blank" rel="noopener">主页 ↗</a>' : '') +
+    '</div>';
+}
+
+function cCreatorRowHTML(c, i) {
+  const sub = [c.platform_name || "", c.fans ? fmtFans(c.fans) + " 粉丝" : "",
+               c.desc || ""].filter(Boolean).join(" · ");
+  return '<div class="ccard">' +
+    (c.avatar
+      ? '<img class="cav" src="' + esc(creatorImg(c.avatar)) + '" alt="">'
+      : '<span class="cav"></span>') +
+    '<div class="cinfo"><div class="cname">' + esc(c.name || "") + '</div>' +
+    '<div class="csub">' + esc(sub) + '</div></div>' +
+    '<button type="button" class="cgo" data-i="' + i + '">查看作品</button>' +
+    '</div>';
+}
+
+function cVideoRowHTML(it, i) {
+  const on = cSel.has(i);
+  const cover = it.cover || it.thumb
+    ? '<img src="' + esc(creatorImg(it.cover || it.thumb)) + '" alt="" loading="lazy">'
+    : "";
+  const meta = [it.author || "", it.date || ""].filter(Boolean).join(" · ");
+  return '<div class="msong' + (on ? " on" : "") + '">' +
+    '<input type="checkbox" class="mpick" data-i="' + i + '"' + (on ? " checked" : "") +
+    ' aria-label="选择这条作品">' +
+    '<div class="cov w" data-p="' + esc(it.platform || "") + '">' + cover + '</div>' +
+    '<div class="meta"><div class="t"><a href="' + esc(it.url) +
+    '" target="_blank" rel="noopener" title="' + esc(it.title || "") + '">' +
+    esc(it.title || it.url) + '</a></div>' +
+    '<div class="a">' + esc(meta || (cCreator && cCreator.name) || "") + '</div></div>' +
+    (it.duration ? '<span class="d">' + esc(fmtDur(it.duration)) + '</span>' : "") +
+    '</div>';
+}
+
+function syncCreatorSel() {
+  const total = cItems.length, n = cSel.size;
+  const all = $("#cAll");
+  if (all) {
+    all.checked = n > 0 && n === total;
+    all.indeterminate = n > 0 && n < total;
+  }
+  const cnt = $("#cCount");
+  if (cnt) cnt.textContent = n ? `已选 ${n} / ${total} 条` : `共 ${total} 条`;
+  const b = $("#cBatch");
+  if (b) {
+    b.disabled = n === 0;
+    b.textContent = n ? `下载所选（${n}）` : "下载所选";
+  }
+  const box = $("#cResults");
+  if (box) box.classList.toggle("scrollable", box.scrollHeight > box.clientHeight + 2);
+}
+
+function renderCreator() {
+  const box = $("#cResults");
+  const bar = $("#cBar");
+  const chips = $("#cChips");
+  if (!box) return;
+  if (chips) chips.hidden = cMode !== "videos";
+
+  if (cMode === "creators") {
+    if (bar) bar.hidden = true;
+    box.innerHTML = cCreators.map(cCreatorRowHTML).join("");
+    box.querySelectorAll(".cgo").forEach((b) => {
+      b.onclick = () => {
+        const c = cCreators[+b.dataset.i];
+        if (!c) return;
+        $("#cQuery").value = c.url;
+        cKeyword = "";
+        const kw = $("#cKw");
+        if (kw) kw.value = "";
+        cCreator = c;
+        creatorResolve(c.url, "", false, false);
+      };
+    });
+    return;
+  }
+
+  if (bar) bar.hidden = !cItems.length;
+  if (!cItems.length) {
+    box.innerHTML = '<div class="mempty">搜一个创作者名字，或贴 B站 / 抖音 / 小红书 / YouTube 的主页、合集链接</div>';
+    syncCreatorSel();
+    return;
+  }
+  const more = cHasMore
+    ? '<div class="cmore-row">' +
+      '<button type="button" class="cmore" id="cMore"' + (cLoading ? " disabled" : "") + '>' +
+      (cLoading ? "正在展开…" :
+        (cTotal ? "展开更多（已显示 " + cItems.length + " / " + cTotal + "）" : "展开更多")) +
+      '</button>' +
+      '<button type="button" class="cmore" id="cMoreAll"' + (cLoading ? " disabled" : "") + '>' +
+      (cTotal ? "全部展开（共 " + cTotal + " 条）" : "全部展开") +
+      '</button></div>'
+    : "";
+  box.innerHTML = cHeadHTML() + cItems.map(cVideoRowHTML).join("") + more;
+  box.querySelectorAll(".mpick").forEach((cb) => {
+    cb.onchange = () => {
+      const i = +cb.dataset.i;
+      if (cb.checked) cSel.add(i); else cSel.delete(i);
+      cb.closest(".msong").classList.toggle("on", cb.checked);
+      syncCreatorSel();
+    };
+  });
+  const mb = $("#cMore");
+  if (mb) mb.onclick = () => creatorResolve(cQueryText, cCursor, true, false);
+  const ma = $("#cMoreAll");
+  if (ma) ma.onclick = () => creatorExpandAll(ma);
+  syncCreatorSel();
+}
+
+/* 一次把剩余页全部拉完（默认全选），点一下就能下整个号的视频 */
+async function creatorExpandAll(btn) {
+  const seq = ++cSeq;
+  cLoading = true;
+  btn.disabled = true;
+  const old = btn.textContent;
+  let guard = 0;
+  try {
+    while (cHasMore && cCursor && guard++ < 40 && cItems.length < 1000) {
+      btn.textContent = "正在展开 " + cItems.length + "…";
+      // 页大小必须和首次展开一致，否则 B站 按页码翻会漏掉中间的作品
+      const r = await post("/api/creator/resolve", {
+        q: cQueryText, cursor: cCursor, limit: 30, order: cOrder,
+        keyword: cKeyword, refresh: false,
+      });
+      if (seq !== cSeq) { cLoading = false; return; }
+      if (!r.ok) { toast(r.error || "展开中断"); break; }
+      const known = new Set(cItems.map((x) => x.url));
+      for (const it of (r.items || [])) {
+        if (known.has(it.url)) continue;
+        known.add(it.url);
+        cItems.push(it);
+        cSel.add(cItems.length - 1);
+      }
+      cCursor = r.next || "";
+      cHasMore = !!r.has_more;
+      cTotal = r.total || cTotal;
+    }
+  } catch (e) {
+    toast("展开失败：" + (e.message || ""));
+  }
+  if (seq !== cSeq) { cLoading = false; return; }
+  cLoading = false;
+  renderCreator();
+  toast(`已展开 ${cItems.length} 条` + (cHasMore ? "（到上限，可继续点展开）" : "，全部已选中"));
+}
+
+async function creatorResolve(q, cursor, append, refresh) {
+  q = (q || "").trim();
+  if (!q) { toast("输入创作者名字或主页链接"); return; }
+  const seq = ++cSeq;
+  cLoading = true;
+  const hint = $("#cHint");
+  if (hint && !append) hint.textContent = "正在列举…";
+  if (append) renderCreator();
+  let r;
+  try {
+    r = await post("/api/creator/resolve", {
+      q, cursor: cursor || "", limit: 30, order: cOrder,
+      keyword: cKeyword, refresh: !!refresh,
+    });
+  } catch (e) {
+    if (seq !== cSeq) return;
+    cLoading = false;
+    if (hint) hint.textContent = "连接失败：" + (e.message || "服务没响应");
+    renderCreator();
+    return;
+  }
+  if (seq !== cSeq) return;
+  cLoading = false;
+  cQueryText = q;
+  try { localStorage.setItem("cLastQuery", q); } catch (e) {}
+  if (!r.ok) {
+    if (!append) {
+      cMode = ""; cItems = []; cCreators = []; cSel.clear(); cCreator = null;
+    }
+    if (hint) hint.textContent = r.error || "没列出来";
+    renderCreator();
+    return;
+  }
+  if (r.mode === "creators") {
+    cMode = "creators";
+    cCreators = r.creators || [];
+    cItems = []; cSel.clear(); cCreator = null;
+    if (hint) hint.textContent = [r.hint,
+      r.total ? "搜到 " + r.total + " 个相关账号" : ""].filter(Boolean).join(" · ");
+    renderCreator();
+    return;
+  }
+  cMode = "videos";
+  cCreator = r.creator || cCreator;
+  cCursor = r.next || "";
+  cHasMore = !!r.has_more;
+  cTotal = r.total || 0;
+  if (append) {
+    const known = new Set(cItems.map((x) => x.url));
+    let added = 0;
+    for (const it of (r.items || [])) {
+      if (known.has(it.url)) continue;
+      known.add(it.url);
+      cItems.push(it);
+      cSel.add(cItems.length - 1);
+      added++;
+    }
+    if (!added) cHasMore = false;
+  } else {
+    cItems = r.items || [];
+    cSel = new Set(cItems.map((_, i) => i));   // 默认全选已展开的，可直接下
+  }
+  if (hint) hint.textContent = cHasMore
+    ? "默认已全选已展开的作品；可取消勾选，也可继续展开更多 / 按播放量排序"
+    : "";
+  renderCreator();
+}
+
+async function creatorDownload(btn) {
+  const list = cItems.filter((_, i) => cSel.has(i));
+  if (!list.length) return;
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "正在加入…";
+  try {
+    const r = await post("/api/creator/download", { items: list });
+    if (r.ok) {
+      const n = r.count || (r.added || []).length;
+      const sk = (r.skipped || []).length;
+      toast(`已加入 ${n} 个下载任务` + (sk ? `，跳过 ${sk} 条` : ""));
+    } else {
+      toast(r.error || "加入失败");
+    }
+  } catch (e) {
+    toast("加入失败：" + (e.message || ""));
+  }
+  btn.disabled = false;
+  btn.textContent = old;
+  syncCreatorSel();
+}
+
+function openCreatorHome(url) {
+  applyTab("creator");
+  const q = $("#cQuery");
+  if (q) q.value = url;
+  cKeyword = "";
+  const kw = $("#cKw");
+  if (kw) kw.value = "";
+  creatorResolve(url, "", false, false);
+}
+
+function initCreator() {
+  const q = $("#cQuery");
+  const go = $("#cGo");
+  const kw = $("#cKw");
+  if (!q || !go) return;
+  const run = (refresh) => {
+    cKeyword = kw ? kw.value.trim() : "";
+    creatorResolve(q.value, "", false, refresh);
+  };
+  go.onclick = () => run(false);
+  q.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); run(false); }
+  });
+  if (kw) {
+    kw.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && cMode === "videos" && /^https?:\/\//i.test(cQueryText)) {
+        e.preventDefault(); run(false);
+      }
+    });
+  }
+  document.querySelectorAll("#cChips .chip").forEach((b) => {
+    b.onclick = () => {
+      document.querySelectorAll("#cChips .chip").forEach((x) => x.classList.toggle("on", x === b));
+      cOrder = b.dataset.o || "pubdate";
+      if (cMode === "videos" && /^https?:\/\//i.test(cQueryText)) run(false);
+    };
+  });
+  const all = $("#cAll");
+  if (all) {
+    all.onchange = () => {
+      cSel = all.checked ? new Set(cItems.map((_, i) => i)) : new Set();
+      $("#cResults").querySelectorAll(".mpick").forEach((cb) => {
+        const on = cSel.has(+cb.dataset.i);
+        cb.checked = on;
+        cb.closest(".msong").classList.toggle("on", on);
+      });
+      syncCreatorSel();
+    };
+  }
+  const inv = $("#cInvert");
+  if (inv) {
+    inv.onclick = () => {
+      const next = new Set();
+      cItems.forEach((_, i) => { if (!cSel.has(i)) next.add(i); });
+      cSel = next;
+      $("#cResults").querySelectorAll(".mpick").forEach((cb) => {
+        const on = cSel.has(+cb.dataset.i);
+        cb.checked = on;
+        cb.closest(".msong").classList.toggle("on", on);
+      });
+      syncCreatorSel();
+    };
+  }
+  const batch = $("#cBatch");
+  if (batch) batch.onclick = () => creatorDownload(batch);
+
+  /* 记住上次查的是谁，重开软件点进「合集 / 主页」能接着展开 */
+  const last = localStorage.getItem("cLastQuery") || "";
+  if (last && !q.value) q.value = last;
+  renderCreator();
+}
+
 /* Esc：在高级页先退回常用页，再按一次才关 —— 和浏览器后退一个习惯 */
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
@@ -4443,6 +4827,10 @@ document.addEventListener("keydown", (e) => {
 applyTab(tabMode, true);
 initPreview();
 initRecognize();
+initCreator();
+if (tabMode === "creator" && $("#cQuery").value.trim()) {
+  creatorResolve($("#cQuery").value, "", false, false);
+}
 
 /* 先量一下这台的显卡跟不跟得上。
    全屏动画在软件渲染上（驱动被降级、GPU 进程崩过一次、远程桌面、核显太老）

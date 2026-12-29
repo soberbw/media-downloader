@@ -337,34 +337,63 @@ def _py_pull(media_url, text, out, headers, proxy, progress, stage):
         _quiet_rm(idx)
 
     done = sum(s["dur"] for s in segs[:max(0, done_n - (1 if init else 0))])
-    with open(out, "ab" if done_bytes else "wb") as f:
-        for i, s in enumerate(items):
-            if i < done_n:
-                continue
-            r = _open(s["url"], headers, proxy, timeout=40)
-            try:
-                want = int(r.headers.get("Content-Length") or 0)
-                buf = bytearray()
-                while True:
-                    c = r.read(262144)
-                    if not c:
-                        break
-                    buf += c
-            finally:
-                r.close()
-            # 连接硬断时 read() 会安静返回空串，必须拿 Content-Length 兜底
-            if want and len(buf) != want:
-                raise RuntimeError("切片没下全（%d/%d 字节）" % (len(buf), want))
-            if not buf:
-                raise RuntimeError("切片是空的")
-            f.write(buf)
-            done_n = i + 1
-            if s["dur"]:
-                done += s["dur"]
-            with open(idx, "w", encoding="utf-8") as f2:
-                f2.write("%d %d" % (done_n, f.tell()))
-            progress(stage=stage, percent=(done / total * 100.0) if total else 0.0,
-                     done=min(done_n, len(segs)), total=len(segs), speed=0)
+
+    def _fetch(i):
+        r = _open(items[i]["url"], headers, proxy, timeout=40)
+        try:
+            want = int(r.headers.get("Content-Length") or 0)
+            buf = bytearray()
+            while True:
+                c = r.read(262144)
+                if not c:
+                    break
+                buf += c
+        finally:
+            r.close()
+        # 连接硬断时 read() 会安静返回空串，必须拿 Content-Length 兜底
+        if want and len(buf) != want:
+            raise RuntimeError("切片没下全（%d/%d 字节）" % (len(buf), want))
+        if not buf:
+            raise RuntimeError("切片是空的")
+        return bytes(buf)
+
+    # 4 路预取、按原顺序落盘：串行拉片要等 N 次 RTT，
+    # 而且检查点只推进到连续完成的那一片，断了还能从同一处续拼。
+    from concurrent.futures import ThreadPoolExecutor
+    win = 4 if len(items) - done_n > 1 else 1
+    ex = ThreadPoolExecutor(max_workers=win) if win > 1 else None
+    pending = {}
+    next_i = done_n
+    try:
+        with open(out, "ab" if done_bytes else "wb") as f:
+            while next_i < len(items) or pending:
+                while next_i < len(items) and len(pending) < win:
+                    if ex:
+                        pending[next_i] = ex.submit(_fetch, next_i)
+                    else:
+                        pending[next_i] = _fetch(next_i)
+                    next_i += 1
+                i = min(pending)
+                try:
+                    buf = pending[i].result()
+                except BaseException:
+                    if ex:
+                        for fut in pending.values():
+                            fut.cancel()
+                    raise
+                del pending[i]
+                s = items[i]
+                f.write(buf)
+                done_n = i + 1
+                if s["dur"]:
+                    done += s["dur"]
+                with open(idx, "w", encoding="utf-8") as f2:
+                    f2.write("%d %d" % (done_n, f.tell()))
+                progress(stage=stage, percent=(done / total * 100.0) if total else 0.0,
+                         done=min(done_n, len(segs)), total=len(segs), speed=0)
+    finally:
+        if ex:
+            ex.shutdown(wait=False, cancel_futures=True)
     _quiet_rm(idx)
     return True
 

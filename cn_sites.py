@@ -620,6 +620,20 @@ def _xhs_fetch_note(note_id, token, final, cookies_file, progress):
     """
     cands = _xhs_candidates(note_id, token, final)
     errors = []
+
+    def _try(page, ua, cookie):
+        hdr = {"User-Agent": ua, "Referer": "https://www.xiaohongshu.com/",
+               "Accept-Language": "zh-CN,zh;q=0.9"}
+        if cookie:
+            hdr["Cookie"] = cookie
+        try:
+            html = http_get(page, hdr, timeout=25).read().decode("utf-8", "ignore")
+            return _xhs_note_from_html(html, note_id), ""
+        except RuntimeError as e:
+            return None, str(e)
+        except Exception as e:
+            return None, "解析请求失败：%s" % e
+
     for round_no in (0, 1):
         cookie = ""
         if round_no == 1:
@@ -628,18 +642,26 @@ def _xhs_fetch_note(note_id, token, final, cookies_file, progress):
             cookie = _read_cookie_file(cookies_file)
             if not cookie:
                 break
-        for page, ua in cands:
-            hdr = {"User-Agent": ua, "Referer": "https://www.xiaohongshu.com/",
-                   "Accept-Language": "zh-CN,zh;q=0.9"}
-            if cookie:
-                hdr["Cookie"] = cookie
-            try:
-                html = http_get(page, hdr, timeout=25).read().decode("utf-8", "ignore")
-                return _xhs_note_from_html(html, note_id)
-            except RuntimeError as e:
-                errors.append(str(e))
-            except Exception as e:
-                errors.append("解析请求失败：%s" % e)
+        # 第一条（原样分享链）仍同步先试：命中率最高、且零线程开销；
+        # 它被挡了才把备胎页并发探，别让 3~4 个 25 秒超时排着队等。
+        note, err = _try(cands[0][0], cands[0][1], cookie)
+        if note:
+            return note
+        errors.append(err)
+        rest = cands[1:]
+        if not rest:
+            continue
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        ex = ThreadPoolExecutor(max_workers=min(3, len(rest)))
+        futs = [ex.submit(_try, p, u, cookie) for p, u in rest]
+        try:
+            for fut in as_completed(futs):
+                n, e = fut.result()
+                if n:
+                    return n
+                errors.append(e)
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
     if not errors:
         raise RuntimeError("小红书没给出笔记内容，稍后重试")
     # 优先把「登录过期」这类能自救的信息透出来，其次才是风控/通用

@@ -66,14 +66,24 @@ def _mixin_key(img_url, sub_url):
     return "".join(raw[i] for i in _MIXIN_TAB)[:32]
 
 
+_WBI_CACHE = {"at": 0.0, "key": ""}
+
+
 def _wbi_keys(op, cookie=""):
-    """拿 wbi 密钥。失败返回空串 —— 后面还有不带签名的一次尝试。"""
+    """拿 wbi 密钥（站点级公钥，缓存 10 分钟省一次请求）。
+    失败返回空串 —— 后面还有不带签名的一次尝试。"""
+    now = time.time()
+    if _WBI_CACHE["key"] and now - _WBI_CACHE["at"] < 600:
+        return _WBI_CACHE["key"]
     try:
         d = _get_json("https://api.bilibili.com/x/web-interface/nav", op, cookie,
                       allow=(-101,))
         img = ((d.get("wbi_img") or {}).get("img_url")) or ""
         sub = ((d.get("wbi_img") or {}).get("sub_url")) or ""
-        return _mixin_key(img, sub)
+        key = _mixin_key(img, sub)
+        if key:
+            _WBI_CACHE.update({"at": now, "key": key})
+        return key
     except Exception:
         return ""
 
@@ -266,17 +276,22 @@ def download(url, out_dir, progress, quality="best", proxy="", cookies_file=None
         path, _ = core.stream_download(urls, out_path, progress, headers)
         return path
 
-    # 分段：先落到临时目录，再合
+    # 分段：4 路并发下到临时目录，按原顺序合并
     work = out_path + ".parts"
     os.makedirs(work, exist_ok=True)
-    parts = []
+    from concurrent.futures import ThreadPoolExecutor
+    total = len(urls)
     try:
-        total = len(urls)
-        for i, u in enumerate(urls):
+        def _pull(args):
+            i, u = args
             seg = os.path.join(work, "seg%02d.flv" % i)
-            progress(stage="下载分片 %d/%d" % (i + 1, total), percent=round(i * 100.0 / total, 1))
-            core.resumable_download(u, seg, progress, headers=headers, label="下载中")
-            parts.append(seg)
+            core.resumable_download(u, seg, progress, headers=headers,
+                                    label="下载分片 %d/%d" % (i + 1, total))
+            return seg
+
+        with ThreadPoolExecutor(max_workers=min(4, total)) as ex:
+            parts = [f.result() for f in
+                     [ex.submit(_pull, (i, u)) for i, u in enumerate(urls)]]
         progress(stage="正在合并…", percent=99, speed=0)
         return _merge(parts, out_path, work)
     finally:

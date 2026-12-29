@@ -447,7 +447,7 @@ def yuanbao_resolve(share_url, cookie="", timeout=25, proxy=""):
     }
 
 
-def _head_size(url, timeout=6):
+def _head_size(url, timeout=4):
     """HEAD 一下拿文件大小（字节），拿不到返回 0。用来比两路流的码率谁是高清。"""
     if not url:
         return 0
@@ -476,7 +476,12 @@ def _pick_media(info, quality, sizer=None):
     if not a or not b or a == b:
         return (b or a or m) if q in ("worst", "low", "lowest") else (a or b or m)
     sizer = sizer or _head_size
-    sa, sb = sizer(a), sizer(b)
+    # 两路 HEAD 并行，别把两次网络 RTT 串起来
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        fa = ex.submit(sizer, a)
+        fb = ex.submit(sizer, b)
+        sa, sb = fa.result(), fb.result()
     if q in ("worst", "low", "lowest", "h264"):
         if sa and sb:
             return b if sb < sa else a

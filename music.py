@@ -1070,7 +1070,7 @@ def _stream(cand, out_path, progress, platform):
         return r
 
     resumable_download(cand["url"], out_path, progress, _open, hd,
-                       timeout=60, label="下载中", chunk=65536)
+                       timeout=60, label="下载中", chunk=262144)
     if os.path.getsize(out_path) < 30000:
         try:
             os.remove(out_path)

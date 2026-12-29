@@ -1160,10 +1160,10 @@ def _qck_err(j):
     return "夸克说：%s（%s）" % (msg or "分享可能失效了", code or j.get("status"))
 
 
-def _qck_detail(op, pwd_id, stoken, pdir_fid):
+def _qck_detail(op, pwd_id, stoken, pdir_fid, page=1):
     return _qck_api(op, "/share/sharepage/detail", params={
         "pr": "ucpro", "fr": "pc", "pwd_id": pwd_id, "stoken": stoken,
-        "pdir_fid": pdir_fid, "force": "0", "_page": 1, "_size": 100,
+        "pdir_fid": pdir_fid, "force": "0", "_page": page, "_size": 100,
         "_fetch_total": 1, "_sort": "file_type:asc,updated_at:desc",
     }).get("list") or []
 
@@ -1188,30 +1188,49 @@ def quark_resolve(url, pwd="", progress=None):
         raise RuntimeError("夸克没给出访问凭证，稍后再试")
     files = []
     seen = set()
+    # 按层 BFS、同层 6 路并发列目录（原来递归串行，多层分享要等十几趟 RTT）
+    from concurrent.futures import ThreadPoolExecutor
 
-    def walk(fid, depth):
-        if depth > 5 or len(files) >= 300:
-            return
-        for it in _qck_detail(op, pwd_id, stoken, fid):
-            f = str(it.get("fid") or "")
-            if not f or f in seen:
-                continue
-            seen.add(f)
-            if str(it.get("dir")) in ("1", "True", "true") or it.get("dir") is True:
-                walk(f, depth + 1)
-            else:
-                files.append({
-                    "name": it.get("file_name") or "文件",
-                    "size": int(it.get("size") or 0), "fid": f,
-                    "share_fid_token": it.get("share_fid_token") or "",
-                })
+    def _list_dir(d):
+        items = []
+        for pg in (1, 2, 3):
+            got = _qck_detail(op, pwd_id, stoken, d, pg)
+            items.extend(got)
+            if len(got) < 100:
+                break
+        return items
 
+    level = [("0", 0)]
+    pool = ThreadPoolExecutor(max_workers=6)
     try:
-        walk("0", 0)
-    except RuntimeError as e:
-        if not files:
-            raise
-        # 部分目录取不到就先给已经拿到的，取链时会再说
+        while level and len(files) < 300:
+            try:
+                lists = list(pool.map(_list_dir, [d for d, _ in level]))
+            except RuntimeError:
+                if not files:
+                    raise
+                break                # 部分目录取不到就先给已经拿到的
+            sub = []
+            for (d, dep), items in zip(level, lists):
+                for it in items:
+                    if len(files) >= 300:
+                        break
+                    f = str(it.get("fid") or "")
+                    if not f or f in seen:
+                        continue
+                    seen.add(f)
+                    if str(it.get("dir")) in ("1", "True", "true") or it.get("dir") is True:
+                        if dep < 4:
+                            sub.append((f, dep + 1))
+                    else:
+                        files.append({
+                            "name": it.get("file_name") or "文件",
+                            "size": int(it.get("size") or 0), "fid": f,
+                            "share_fid_token": it.get("share_fid_token") or "",
+                        })
+            level = sub
+    finally:
+        pool.shutdown(wait=False)
     if not files:
         raise RuntimeError("这个夸克分享里没看到文件（可能要提取码，或已经被删了）")
     return {
@@ -1268,7 +1287,7 @@ def quark_direct(share_info, file_info=None, progress=None):
             break
         if str(t.get("status")) in ("3", "4"):   # 失败/取消
             break
-        time.sleep(1)
+        time.sleep(0.4)
     if not new_fid:
         raise RuntimeError("夸克转存还没完成或失败了，稍后再贴一次链接重试")
     # 3) 拿直链

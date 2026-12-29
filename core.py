@@ -398,7 +398,7 @@ def save_cover(thumb_url, base_path, headers=None):
     try:
         req = urllib.request.Request(thumb_url, headers=headers or {"User-Agent": UA_PC})
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(req, timeout=20) as r:
+        with opener.open(req, timeout=8) as r:
             data = r.read()
             ctype = (r.headers.get("Content-Type") or "").lower()
         if len(data) < 800:
@@ -704,8 +704,17 @@ def local_proxy():
           for p in LOCAL_PROXY_PORTS]
     for t in ts:
         t.start()
+    # 有一个端口命中就别等剩下那些被安全软件挂住的探测了；
+    # 再多给 30ms 收齐同时命中的端口，仍按偏好顺序挑。
+    deadline = time.time() + 2.0
+    while time.time() < deadline and any(t.is_alive() for t in ts):
+        if hits:
+            time.sleep(0.03)
+            break
+        time.sleep(0.02)
     for t in ts:
-        t.join(2.0)
+        if t.is_alive():
+            t.join(0.05)
     url = ""
     for port in LOCAL_PROXY_PORTS:          # 按偏好顺序取第一个通的
         if port in hits:
@@ -1257,7 +1266,7 @@ def stream_download(urls, out_path, progress, headers=None, min_bytes=102400):
             continue
         try:
             path = resumable_download(u, out_path, progress, _open, headers,
-                                      min_bytes=min_bytes, timeout=60)
+                                      min_bytes=min_bytes, timeout=30)
             return path, u
         except Exception as e:
             last = e
@@ -1281,31 +1290,67 @@ def _img_ext(url, ctype=""):
     return ".jpg"
 
 
+def _fetch_image(cands, headers):
+    """单张图的候选地址 + 重试，返回 (bytes, ext)。"""
+    for cu in cands:
+        for _ in range(3):      # CDN 偶发中断（IncompleteRead），重试几次
+            r = None
+            try:
+                r = http_get(cu, headers or {}, timeout=30)
+                data = r.read()
+                ext = _img_ext(cu, r.headers.get("Content-Type"))
+                if data:
+                    return data, ext
+            except Exception:
+                pass
+            finally:
+                if r is not None:
+                    try:
+                        r.close()
+                    except Exception:
+                        pass
+            time.sleep(0.35)
+    return b"", ".jpg"
+
+
 def download_images(urls, folder, progress, headers=None, tag="图片"):
-    """逐张下到 folder，文件名 01、02…（保留原始顺序）。返回 [{i,name,size}]"""
+    """并发下到 folder，文件名 01、02…（保留原始顺序）。返回 [{i,name,size}]"""
     os.makedirs(folder, exist_ok=True)
+    urls = list(urls or [])
     total = max(1, len(urls))
-    files = []
-    for i, u in enumerate(urls):
-        progress(stage="%s %d/%d" % (tag, i + 1, total),
-                 percent=round(i * 100.0 / total, 1))
-        data, ext = b"", ".jpg"
+    cands_list = []
+    for u in urls:
         cands = [u]
         if "!" in u:            # 小红书图片地址带 !nd_dft_xxx 后缀，去掉可拿原图
             cands.append(u.split("!")[0])
-        for cu in cands:
-            for _ in range(3):  # CDN 偶发中断（IncompleteRead），重试几次
-                try:
-                    r = http_get(cu, headers or {}, timeout=30)
-                    data = r.read()
-                    ext = _img_ext(cu, r.headers.get("Content-Type"))
-                except Exception:
-                    data = b""
-                if data:
-                    break
-                time.sleep(0.35)
-            if data:
-                break
+        cands_list.append(cands)
+
+    if len(cands_list) <= 1:
+        results = [_fetch_image(cands_list[0], headers)] if cands_list else []
+        progress(stage="%s 1/%d" % (tag, total), percent=0.0)
+    else:
+        # 图集一张张串行要等 N 次 RTT，6 路并发按序落盘，名字依旧是 01、02…
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        results = [None] * len(cands_list)
+        workers = min(6, len(cands_list))
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            futs = {ex.submit(_fetch_image, c, headers): i
+                    for i, c in enumerate(cands_list)}
+            seen = 0
+            try:
+                for f in as_completed(futs):
+                    results[futs[f]] = f.result()
+                    seen += 1
+                    progress(stage="%s %d/%d" % (tag, seen, total),
+                             percent=round(seen * 100.0 / total, 1))
+            except BaseException:
+                for f in futs:
+                    f.cancel()
+                raise
+
+    files = []
+    for i, got in enumerate(results):
+        data, ext = got if got else (b"", ".jpg")
         if not data:
             continue
         name = "%02d%s" % (i + 1, ext)
@@ -1487,7 +1532,7 @@ def _probe_streams(path):
         return None
     try:
         r = subprocess.run([ff, "-hide_banner", "-i", path],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=12)
     except Exception:
         return None
     txt = (r.stderr or b"").decode("utf-8", "replace") + \
@@ -1510,7 +1555,7 @@ def probe_duration(path):
         return 0
     try:
         r = subprocess.run([ff, "-hide_banner", "-i", path],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=12)
     except Exception:
         return 0
     txt = (r.stderr or b"").decode("utf-8", "replace") + \
@@ -1658,19 +1703,20 @@ def ytdlp_download(url, out_dir, progress, quality="best", proxy=None, cookies_f
         "merge_output_format": "mp4",
         "restrictfilenames": False,
         "windowsfilenames": True,
-        "concurrent_fragment_downloads": 4,
-        "retries": 5,
-        "fragment_retries": 5,
+        "concurrent_fragment_downloads": 8,
+        "retries": 3,
+        "fragment_retries": 4,
         # 不要 nopart：yt-dlp 自己写 .part 检查点，中断后重试会用 Range 接着下
         "continuedl": True,
-        "socket_timeout": 25,
+        "socket_timeout": 20,
         # 同上：显式关闭环境变量代理，空字符串即直连
         "proxy": proxy or "",
+        # 统一桌面 Chrome UA：yt-dlp 默认 UA 在部分 CDN 上会被降速或直接 403
+        "http_headers": {"User-Agent": UA_PC},
     }
     # 扩展嗅探来的直链，附带真实页面地址做 Referer（有的 CDN 只认精确页面 URL）。
-    # UA 也换成桌面 Chrome：抖音等 CDN 会对 yt-dlp 的默认 UA 直接 403。
     if referer:
-        opts["http_headers"] = {"Referer": referer, "User-Agent": UA_PC}
+        opts["http_headers"]["Referer"] = referer
     # Mac 版随包带了 ffmpeg（没装 Homebrew 也能合并音视频 / 转 mp3）。
     # Windows 保持原样，交给 yt-dlp 自己找，免得改坏桌面便携版。
     if sys.platform == "darwin":
@@ -1857,7 +1903,7 @@ def _netdisk_fetch(url, out, headers, size, progress):
                 raise RuntimeError("网盘返回的大小与分享文件不一致，重新解析后再试")
         return r
 
-    return resumable_download(url, out, progress, open_file, headers)
+    return resumable_download(url, out, progress, open_file, headers, timeout=35)
 
 
 def _netdisk_download(t, out_dir, progress):
@@ -1886,31 +1932,64 @@ def _netdisk_download(t, out_dir, progress):
 
     # 真的取到一个直链才建目录；失败项不塞进图集，也不虚报大小。
     folder = unique_path(os.path.join(out_dir, safe_name(info.get("title") or "网盘文件夹")))
-    shown, last_error = [], None
-    for i, f in enumerate(files):
-        progress(stage="正在下载 %d/%d" % (i + 1, len(files)), percent=int(100 * i / len(files)))
+    total = len(files)
+    shown = [None] * total
+    last_error = None
+    done_n = [0]
+    p_lock = threading.Lock()
+    progress(stage="正在下载 0/%d" % total, percent=0)
+
+    def _one(i, f):
+        nonlocal last_error
         fname = f.get("name") or "文件"
+
+        def item_progress(**kw):
+            with p_lock:
+                n = done_n[0]
+                if "percent" in kw:
+                    kw["percent"] = (n * 100 + kw["percent"]) / total
+                kw.pop("total", None)
+                kw["stage"] = "正在下载 %d/%d" % (min(n + 1, total), total)
+                progress(**kw)
+
         try:
-            direct, name, size, hdr = netdisk.get_direct(info, f, progress)
+            direct, name, size, hdr = netdisk.get_direct(info, f, item_progress)
             base = _netdisk_filename("%02d %s" % (i + 1, name or fname), direct)
             os.makedirs(folder, exist_ok=True)
             out = os.path.join(folder, base)
-
-            def item_progress(**kw):
-                if "percent" in kw:
-                    kw["percent"] = (i * 100 + kw["percent"]) / len(files)
-                kw.pop("total", None)
-                kw["stage"] = "正在下载 %d/%d" % (i + 1, len(files))
-                progress(**kw)
-
             expected = 0 if t.platform == "netdisk:lanzou" else (size or f.get("size"))
             path = _netdisk_fetch(direct, out, hdr, expected, item_progress)
-            shown.append({"name": os.path.basename(path), "size": os.path.getsize(path)})
+            return {"name": os.path.basename(path), "size": os.path.getsize(path)}
         except DownloadCanceled:
             raise
         except Exception as e:
-            last_error = e
-            shown.append({"name": fname, "size": 0, "error": True})
+            with p_lock:
+                last_error = e
+            return {"name": fname, "size": 0, "error": True}
+        finally:
+            with p_lock:
+                done_n[0] += 1
+                progress(stage="正在下载 %d/%d" % (done_n[0], total),
+                         percent=done_n[0] * 100.0 / total)
+
+    # 多文件分享并发取链 + 下载：原来一条条排队，取链和传输的 RTT 全叠在一起
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    workers = min(3, total)
+    if workers <= 1:
+        shown[0] = _one(0, files[0])
+    else:
+        ex = ThreadPoolExecutor(max_workers=workers)
+        futs = {ex.submit(_one, i, f): i for i, f in enumerate(files)}
+        try:
+            for fut in as_completed(futs):
+                shown[futs[fut]] = fut.result()
+        except BaseException:
+            for fut in futs:
+                fut.cancel()
+            ex.shutdown(wait=False, cancel_futures=True)
+            raise
+        else:
+            ex.shutdown(wait=True)
     if not any(not f.get("error") for f in shown):
         raise last_error or RuntimeError("这个分享里没有能下载的文件")
     return folder, shown

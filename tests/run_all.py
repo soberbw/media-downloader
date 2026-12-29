@@ -62,6 +62,7 @@ CORE = [
     "test_origin_guard.py",
     "test_sph_yuanbao.py",
     "test_properties.py",
+    "test_speed.py",
 ]
 
 # 离线组：不联网、不开浏览器、不弹窗。比核心集多一个图标测试（要 Pillow）。

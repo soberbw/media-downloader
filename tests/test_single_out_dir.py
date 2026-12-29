@@ -63,7 +63,7 @@ check("music.download(t.url, out_dir" in eng_src, "网易云等音乐走 out_dir
 check("suno.download(t.url, out_dir" in eng_src, "Suno 走 out_dir")
 check("data.pop(\"music_dir\", None)" in copy_src, "外发干净副本不带 music_dir")
 check("music_dir" not in readme, "README 配置表不再列 music_dir")
-check("视频和音乐都放这里" in readme, "README 说清一个目录管所有文件")
+check("在哪里找到文件？" in readme and "下载的文件" in readme, "README 说清一个目录管所有文件")
 
 print("=== 3. 旧配置里填过的音乐目录不再生效 ===")
 import server  # noqa: E402  （要先设好 VDL_DATA_DIR）

@@ -122,6 +122,46 @@ def _cookie_dir():
         return os.path.join(os.path.dirname(os.path.abspath(__file__)), "cookies")
 
 
+def load_cookie_entries(pid):
+    """按 cookies/<平台>.txt 的原始行读每条 cookie，保留各自域名 / 路径 / 过期。
+
+    不能把所有 cookie 都当成同一个域塞进 CookieJar：浏览器里
+    passport.baidu.com 的 STOKEN 和 pan.baidu.com 的 STOKEN 同名不同域，
+    混成一份发给百度，百度会认成没登录（302 回 /login 兜圈子）。
+    只有按原始域发送，才和浏览器里的登录态一致。
+    """
+    out = []
+    p = os.path.join(_cookie_dir(), "%s.txt" % pid)
+    now = time.time()
+    try:
+        with open(p, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                raw = line.rstrip("\n")
+                if raw.startswith("#HttpOnly_"):
+                    raw = raw[len("#HttpOnly_"):]
+                elif raw.startswith("#") or not raw.strip():
+                    continue
+                c = raw.split("\t")
+                if len(c) < 7:
+                    continue
+                dom, flag, cpath, secure, exp, name, value = c[:7]
+                try:
+                    expires = int(exp) if exp and exp.isdigit() and int(exp) > 0 else None
+                except ValueError:
+                    expires = None
+                if expires and expires < now:
+                    continue
+                out.append({
+                    "domain": dom, "domain_specified": flag.upper() == "TRUE",
+                    "domain_initial_dot": dom.startswith("."),
+                    "path": cpath or "/", "secure": secure.upper() == "TRUE",
+                    "expires": expires, "name": name, "value": value,
+                })
+    except OSError:
+        pass
+    return out
+
+
 def load_cookie_header(pid):
     """读本机 cookies/<平台>.txt（浏览器扩展同步下来的），拼成 Cookie 请求头。
     没有就返回空串 —— 调用方据此提示「先去登录」，别硬着头皮去撞。"""
@@ -162,6 +202,20 @@ def _set_cookie(cj, name, value, host):
     cj.set_cookie(http.cookiejar.Cookie(
         0, name, value, None, False, host, False, False, "/",
         True, False, None, False, None, None, {}))
+
+
+def _new_opener_for(pid):
+    """按 cookies/<pid>.txt 里每条 cookie 自己的域建 CookieJar + opener。"""
+    cj = http.cookiejar.CookieJar()
+    for e in load_cookie_entries(pid):
+        cj.set_cookie(http.cookiejar.Cookie(
+            0, e["name"], e["value"], None, False, e["domain"],
+            e["domain_specified"], e["domain_initial_dot"], e["path"], True,
+            e["secure"], e["expires"], not e["expires"], None, None, {}))
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPCookieProcessor(cj),
+    ), cj
 
 
 def _read_resp(resp):
@@ -849,13 +903,12 @@ def _baidu_files_from_page(html):
 
 
 def baidu_resolve(url, pwd="", progress=None):
-    cookie = load_cookie_header(P_BAIDU)
-    if not cookie:
+    if not load_cookie_entries(P_BAIDU):
         raise RuntimeError(_BAIDU_NO_LOGIN)
-    op, _cj = _new_opener(cookie, COOKIE_DOMAINS[P_BAIDU])
+    op, _cj = _new_opener_for(P_BAIDU)
     if progress:
         progress(stage="正在打开百度分享…")
-    _, raw = _get(op, url, _BAIDU_PAN + "/")
+    resp, raw = _get(op, url, _BAIDU_PAN + "/")
     html = raw.decode("utf-8", "ignore")
     if any(m in html for m in _DEAD_MARKS):
         raise RuntimeError("这个百度分享已经失效了，换个还能打开的链接")
@@ -864,6 +917,10 @@ def baidu_resolve(url, pwd="", progress=None):
     shareid = st.get("shareid")
     uk = st.get("share_uk") or st.get("uk")
     if not shareid or not uk:
+        final = (resp.geturl() or "") if resp is not None else ""
+        if "/login" in final or "passport.baidu.com" in final:
+            raise RuntimeError("百度网盘登录态过期或不认了：去「账号」面板重新登录"
+                               "百度网盘，再回来贴链接")
         raise RuntimeError("百度分享页没读出文件信息，可能被要求人工验证；"
                            "在浏览器里打开这个分享过一次再回来贴")
     surl = ""
@@ -953,10 +1010,9 @@ def _jar_header(cj):
 
 
 def baidu_direct(shot, file_info=None, progress=None):
-    cookie = load_cookie_header(P_BAIDU)
-    if not cookie:
+    if not load_cookie_entries(P_BAIDU):
         raise RuntimeError(_BAIDU_NO_LOGIN)
-    op, cj = _new_opener(cookie, COOKIE_DOMAINS[P_BAIDU])
+    op, cj = _new_opener_for(P_BAIDU)
     fi = file_info or (shot.get("files") or [{}])[0]
     fid = fi.get("fid")
     if not fid:
@@ -1090,10 +1146,9 @@ def quark_direct(share_info, file_info=None, progress=None):
     夸克的 task 里删文件要另走接口，贸然删可能把用户自己的同名文件删掉。
     端到端需要真实夸克登录态，本机没有，代码按公开接口写，失败会说清哪一步。
     """
-    cookie = load_cookie_header(P_QUARK)
-    if not cookie:
+    if not load_cookie_entries(P_QUARK):
         raise RuntimeError(_QCK_NO_LOGIN)
-    op, _cj = _new_opener(cookie, COOKIE_DOMAINS[P_QUARK])
+    op, _cj = _new_opener_for(P_QUARK)
     fi = file_info or (share_info.get("files") or [{}])[0]
     fid = fi.get("fid")
     if not fid:

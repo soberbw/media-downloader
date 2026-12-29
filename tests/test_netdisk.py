@@ -90,12 +90,17 @@ def test_unsupported():
         netdisk._probe_share = saved
 
     print("=== 百度网盘：没登录就先说登录，别去撞它的接口 ===")
+    saved_entries = netdisk.load_cookie_entries
     try:
-        netdisk.resolve("https://pan.baidu.com/s/1abcDEFghiJKLmnoPQR")
-        raise AssertionError("应该抛错")
-    except RuntimeError as e:
-        msg = str(e)
-        ok("登录" in msg and "点「打开」" in msg, "指到具体入口: " + msg)
+        netdisk.load_cookie_entries = lambda pid: []
+        try:
+            netdisk.resolve("https://pan.baidu.com/s/1abcDEFghiJKLmnoPQR")
+            raise AssertionError("应该抛错")
+        except RuntimeError as e:
+            msg = str(e)
+            ok("登录" in msg and "点「打开」" in msg, "指到具体入口: " + msg)
+    finally:
+        netdisk.load_cookie_entries = saved_entries
 
 
 def test_baidu_cookie():
@@ -125,6 +130,39 @@ def test_baidu_cookie():
         req2 = urllib.request.Request("https://d.pcs.baidu.com/file/x")
         cj.add_cookie_header(req2)
         ok("BDUSS=" in (req2.get_header("Cookie") or ""), "子域 d.pcs 也带得上")
+    finally:
+        if old is None:
+            os.environ.pop("VDL_DATA_DIR", None)
+        else:
+            os.environ["VDL_DATA_DIR"] = old
+
+
+def test_cookie_domains():
+    """Cookie 要按文件里各自的域发送：passport 的旧 STOKEN 不能发给 pan。
+    混成一份会让百度认成没登录（302 回 /login），分享页读不出 shareid。"""
+    print("=== Cookie 按原域发送（同名 STOKEN 不串域）===")
+    import tempfile, urllib.request
+    tmp = tempfile.mkdtemp(prefix="vdl_bd_dom_")
+    old = os.environ.get("VDL_DATA_DIR")
+    os.environ["VDL_DATA_DIR"] = tmp
+    try:
+        p = os.path.join(netdisk._cookie_dir(), "baidu.txt")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("# Netscape HTTP Cookie File\n")
+            f.write(".baidu.com\tTRUE\t/\tTRUE\t0\tBDUSS\tfake_bduss\n")
+            f.write(".passport.baidu.com\tTRUE\t/\tFALSE\t0\tSTOKEN\told_passport\n")
+            f.write(".pan.baidu.com\tTRUE\t/\tFALSE\t0\tSTOKEN\tnew_pan\n")
+        ents = netdisk.load_cookie_entries("baidu")
+        ok(len(ents) == 3 and {e["domain"] for e in ents} == {".pan.baidu.com", ".baidu.com", ".passport.baidu.com"},
+           "每条 cookie 保留原域")
+        op, cj = netdisk._new_opener_for("baidu")
+        req = urllib.request.Request("https://pan.baidu.com/s/1abc")
+        cj.add_cookie_header(req)
+        got = req.get_header("Cookie") or ""
+        ok("BDUSS=fake_bduss" in got, "pan 请求带 .baidu.com 的 BDUSS: " + got)
+        ok("STOKEN=new_pan" in got and "old_passport" not in got,
+           "pan 用 pan 的 STOKEN，不带 passport 的旧 STOKEN: " + got)
     finally:
         if old is None:
             os.environ.pop("VDL_DATA_DIR", None)
@@ -372,16 +410,16 @@ def test_quark():
         netdisk._new_opener = saved_new
 
     # 没登录就取链 → 明确指到设置入口
-    saved_cookie = netdisk.load_cookie_header
+    saved_cookie = netdisk.load_cookie_entries
     try:
-        netdisk.load_cookie_header = lambda pid: ""
+        netdisk.load_cookie_entries = lambda pid: []
         try:
             netdisk.quark_direct({"files": [{"fid": "f1"}]})
             ok(False, "没登录应抛错")
         except RuntimeError as e:
             ok("设置" in str(e) and "夸克" in str(e), "没登录指到设置: " + str(e))
     finally:
-        netdisk.load_cookie_header = saved_cookie
+        netdisk.load_cookie_entries = saved_cookie
 
     # 业务错误码 → 提取码/登录分流文案
     ok("提取码" in netdisk._qck_err({"code": 41006, "message": "need passcode"}),
@@ -403,7 +441,9 @@ def test_baidu_errno2_page_fallback():
 
     saved = {
         "cookie": netdisk.load_cookie_header,
+        "entries": netdisk.load_cookie_entries,
         "opener": netdisk._new_opener,
+        "opener_for": netdisk._new_opener_for,
         "get": netdisk._get,
         "walk": netdisk._baidu_walk,
         "state": netdisk._baidu_state,
@@ -419,7 +459,9 @@ def test_baidu_errno2_page_fallback():
 
     try:
         netdisk.load_cookie_header = lambda pid: "BDUSS=fake"
+        netdisk.load_cookie_entries = lambda pid: [{"name": "BDUSS", "value": "fake"}]
         netdisk._new_opener = lambda cookie, host: (FakeOp(), object())
+        netdisk._new_opener_for = lambda pid: (FakeOp(), object())
         netdisk._get = lambda op, url, referer=None: (None, page.encode("utf-8"))
 
         def raise_err2(*a, **kw):
@@ -443,7 +485,9 @@ def test_baidu_errno2_page_fallback():
                "兜底失败给出准确提示而非「链接被截断」: " + str(e))
     finally:
         netdisk.load_cookie_header = saved["cookie"]
+        netdisk.load_cookie_entries = saved["entries"]
         netdisk._new_opener = saved["opener"]
+        netdisk._new_opener_for = saved["opener_for"]
         netdisk._get = saved["get"]
         netdisk._baidu_walk = saved["walk"]
         netdisk._baidu_state = saved["state"]
@@ -455,6 +499,7 @@ if __name__ == "__main__":
     test_size()
     test_unsupported()
     test_baidu_cookie()
+    test_cookie_domains()
     test_baidu_real_page_fix()
     test_baidu_v2()
     test_baidu_errno2_page_fallback()

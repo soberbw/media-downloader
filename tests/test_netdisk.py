@@ -170,6 +170,59 @@ def test_cookie_domains():
             os.environ["VDL_DATA_DIR"] = old
 
 
+def test_baidu_speed_caches():
+    """提速回归：同链接复用已登录 opener、sign 有缓存、子目录按层并发列出。"""
+    print("=== 百度解析提速（复用会话 / sign 缓存 / 并发列目录）===")
+    import json as _json
+    saved = (netdisk._BAIDU_SESSION.copy(), dict(netdisk._SIGN_CACHE),
+             netdisk._baidu_list, netdisk._new_opener_for)
+    try:
+        netdisk._SIGN_CACHE.clear()
+        netdisk._BAIDU_SESSION.update(surl="", op=None, cj=None, at=0)
+        calls = []
+
+        class FakeOp:
+            def open(self, req, timeout=0):
+                calls.append(req.full_url)
+                return type("R", (), {"read": lambda self: _json.dumps(
+                    {"errno": 0, "data": {"sign": "sg123", "timestamp": "12345"}}).encode()})()
+
+        class FakeCj:
+            pass
+
+        netdisk._new_opener_for = lambda pid: (FakeOp(), FakeCj())
+        o1, c1 = netdisk._baidu_session("1abc", fresh=True)
+        o2, c2 = netdisk._baidu_session("1abc")
+        ok(o1 is o2 and c1 is c2, "同链接复用已登录 opener，不重走 passport 跳转")
+        o3, _ = netdisk._baidu_session("1xyz")
+        ok(o3 is not o1, "换链接重建 opener")
+
+        n = len(calls)
+        s1, t1 = netdisk._baidu_fresh_sign(FakeOp(), "1abc", "tok")
+        s2, t2 = netdisk._baidu_fresh_sign(FakeOp(), "1abc", "tok")
+        ok((s1, t1) == ("sg123", "12345") and len(calls) == n + 1,
+           "sign 缓存生效，短时间不重复打 tplconfig (got=%s calls=%d n=%d cache=%s)"
+           % ((s1, t1), len(calls), n, list(netdisk._SIGN_CACHE.keys())))
+
+        # 并发列目录：根 -> 2 个子目录，各带 1 个文件
+        tree = {
+            "/": [{"isdir": 1, "path": "/a", "server_filename": "a"},
+                  {"isdir": 1, "path": "/b", "server_filename": "b"}],
+            "/a": [{"isdir": 0, "fs_id": 11, "size": 100, "server_filename": "1.mp4"}],
+            "/b": [{"isdir": 0, "fs_id": 22, "size": 200, "server_filename": "2.mp4"}],
+        }
+        netdisk._baidu_list = lambda op, uk, sid, tok, d, shorturl="", referer=None: tree[d]
+        files = netdisk._baidu_walk(FakeOp(), "uk", "sid", "tok", "/")
+        ok(len(files) == 2 and {f["fid"] for f in files} == {"11", "22"},
+           "并发按层列出全部子目录文件")
+    finally:
+        ses, sg, walk, opener = saved
+        netdisk._BAIDU_SESSION.clear(); netdisk._BAIDU_SESSION.update(ses)
+        netdisk._SIGN_CACHE.clear(); netdisk._SIGN_CACHE.update(sg)
+        netdisk._baidu_list = walk
+        netdisk._new_opener_for = opener
+
+
 LIVE_URL = "https://wwt.lanzouw.com/inAe108hg9de"   # 公开测试分享：配音文件.mp3
 
 def _resolve_live():
@@ -500,6 +553,7 @@ if __name__ == "__main__":
     test_unsupported()
     test_baidu_cookie()
     test_cookie_domains()
+    test_baidu_speed_caches()
     test_baidu_real_page_fix()
     test_baidu_v2()
     test_baidu_errno2_page_fallback()

@@ -12,6 +12,7 @@ import http.cookiejar
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -206,7 +207,7 @@ def _set_cookie(cj, name, value, host):
 
 def _new_opener_for(pid):
     """按 cookies/<pid>.txt 里每条 cookie 自己的域建 CookieJar + opener。"""
-    cj = http.cookiejar.CookieJar()
+    cj = _LockedCookieJar()
     for e in load_cookie_entries(pid):
         cj.set_cookie(http.cookiejar.Cookie(
             0, e["name"], e["value"], None, False, e["domain"],
@@ -216,6 +217,50 @@ def _new_opener_for(pid):
         urllib.request.ProxyHandler({}),
         urllib.request.HTTPCookieProcessor(cj),
     ), cj
+
+
+class _LockedCookieJar(http.cookiejar.CookieJar):
+    """多线程列目录时共用一份 CookieJar，读写都加锁。"""
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self._lock = threading.RLock()
+
+    def add_cookie_header(self, request):
+        with self._lock:
+            return super().add_cookie_header(request)
+
+    def extract_cookies(self, response, request):
+        with self._lock:
+            return super().extract_cookies(response, request)
+
+
+# 同一条分享的 opener / 签名缓存：省掉每个文件都重走一遍 passport 登录跳转和 tplconfig
+_BAIDU_SESSION = {"surl": "", "op": None, "cj": None, "at": 0}
+_SIGN_CACHE = {}
+_CACHE_LOCK = threading.RLock()
+
+
+def _baidu_session(surl, fresh=False):
+    """复用已过完 passport 登录跳转的 opener；过期或换链接才重建。"""
+    now = time.time()
+    with _CACHE_LOCK:
+        if (not fresh and _BAIDU_SESSION["op"] is not None
+                and _BAIDU_SESSION["surl"] == surl
+                and now - _BAIDU_SESSION["at"] < 600):
+            return _BAIDU_SESSION["op"], _BAIDU_SESSION["cj"]
+    op, cj = _new_opener_for(P_BAIDU)
+    if isinstance(cj, http.cookiejar.CookieJar) and not isinstance(cj, _LockedCookieJar):
+        locked = _LockedCookieJar()
+        for c in cj:
+            locked.set_cookie(c)
+        cj = locked
+        op = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPCookieProcessor(cj),
+        )
+    with _CACHE_LOCK:
+        _BAIDU_SESSION.update(surl=surl, op=op, cj=cj, at=now)
+    return op, cj
 
 
 def _read_resp(resp):
@@ -739,27 +784,51 @@ def _baidu_list(op, uk, shareid, bdstoken, dirpath, shorturl="", referer=None):
 
 
 def _baidu_walk(op, uk, shareid, bdstoken, dirpath, depth=0, acc=None,
-                shorturl="", referer=None, top=None):
-    """递归摊平目录。百度文件夹能套很多层，超过 3 层就不再往里走。
+                shorturl="", referer=None, top=None, progress=None):
+    """按层摊平目录，同一层的子目录并发请求（原来串行要十几次 HTTP、十几秒）。
 
+    百度文件夹能套很多层，超过 3 层就不再往里走；总共最多 300 个文件。
     top 传一个 list 进去，会把根目录那层原始条目也塞进去 —— 分享根目录就是
     一个文件夹时，文件夹名比页面标题（「百度网盘-分享文件」）更适合当任务名。
     """
+    from concurrent.futures import ThreadPoolExecutor
+
     acc = acc if acc is not None else []
-    for it in _baidu_list(op, uk, shareid, bdstoken, dirpath,
-                          shorturl=shorturl, referer=referer):
-        if depth == 0 and top is not None:
-            top.append(it)
-        if len(acc) >= 300:
-            break
-        name = it.get("server_filename") or it.get("filename") or "文件"
-        if str(it.get("isdir")) == "1":
-            if depth < 3:
-                _baidu_walk(op, uk, shareid, bdstoken, it.get("path") or dirpath,
-                            depth + 1, acc, shorturl=shorturl, referer=referer)
-            continue
-        acc.append({"name": name, "size": int(it.get("size") or 0),
-                    "fid": str(it.get("fs_id") or "")})
+    level = [(dirpath, depth)]
+    # 同层 6 路并发：能明显提速，又不至于把百度风控惹毛；某路失败不拖垮其余
+    pool = ThreadPoolExecutor(max_workers=6)
+    try:
+        while level and len(acc) < 300:
+            sub = []
+            if progress:
+                progress(stage="正在列百度目录（%d 处）…" % len(level))
+            todo = [item[0] for item in level]
+            try:
+                lists = list(pool.map(
+                    lambda d: _baidu_list(op, uk, shareid, bdstoken, d,
+                                          shorturl=shorturl, referer=referer),
+                    todo))
+            except Exception:
+                # 并发失败就退回串行，保住原本的容错与报错
+                lists = [_baidu_list(op, uk, shareid, bdstoken, d,
+                                     shorturl=shorturl, referer=referer)
+                         for d in todo]
+            for (d, dep), items in zip(level, lists):
+                for it in items:
+                    if dep == 0 and top is not None:
+                        top.append(it)
+                    if len(acc) >= 300:
+                        break
+                    name = it.get("server_filename") or it.get("filename") or "文件"
+                    if str(it.get("isdir")) == "1":
+                        if dep < 3:
+                            sub.append((it.get("path") or d, dep + 1))
+                        continue
+                    acc.append({"name": name, "size": int(it.get("size") or 0),
+                                "fid": str(it.get("fs_id") or "")})
+            level = sub
+    finally:
+        pool.shutdown(wait=False)
     return acc
 
 
@@ -778,6 +847,12 @@ def _baidu_fresh_sign(op, surl, bdstoken=""):
         return "", ""
     if not surl.startswith("1"):
         surl = "1" + surl
+    key = (surl, bdstoken or "")
+    now = time.time()
+    with _CACHE_LOCK:
+        hit = _SIGN_CACHE.get(key)
+        if hit and now - hit[0] < 210:
+            return hit[1], hit[2]
     q = urllib.parse.urlencode({
         "surl": surl, "fields": "sign,timestamp", "view_mode": 1,
         "channel": "chunlei", "web": 1, "app_id": 250528,
@@ -791,7 +866,12 @@ def _baidu_fresh_sign(op, surl, bdstoken=""):
         j = json.loads(op.open(req, timeout=25).read().decode("utf-8", "ignore"))
         if not j.get("errno"):
             data = j.get("data") if isinstance(j.get("data"), dict) else j
-            return str(data.get("sign") or ""), str(data.get("timestamp") or "")
+            sg = str(data.get("sign") or "")
+            ts = str(data.get("timestamp") or "")
+            if sg:
+                with _CACHE_LOCK:
+                    _SIGN_CACHE[key] = (time.time(), sg, ts)
+            return sg, ts
     except Exception:
         pass
     return "", ""
@@ -905,7 +985,8 @@ def _baidu_files_from_page(html):
 def baidu_resolve(url, pwd="", progress=None):
     if not load_cookie_entries(P_BAIDU):
         raise RuntimeError(_BAIDU_NO_LOGIN)
-    op, _cj = _new_opener_for(P_BAIDU)
+    surl_init = (re.search(r"/s/(1[A-Za-z0-9_-]+)", url) or [None, ""])[1]
+    op, _cj = _baidu_session(surl_init, fresh=True)
     if progress:
         progress(stage="正在打开百度分享…")
     resp, raw = _get(op, url, _BAIDU_PAN + "/")
@@ -938,7 +1019,8 @@ def baidu_resolve(url, pwd="", progress=None):
     def _list_root():
         top.clear()
         return _baidu_walk(op, uk, shareid, bdstoken, "/",
-                           shorturl=shorturl, referer=page_ref, top=top)
+                           shorturl=shorturl, referer=page_ref, top=top,
+                           progress=progress)
 
     def _page_files():
         """列目录接口被挡时，退回页面内嵌的 file_list（含 fs_id / sign）。"""
@@ -1012,7 +1094,7 @@ def _jar_header(cj):
 def baidu_direct(shot, file_info=None, progress=None):
     if not load_cookie_entries(P_BAIDU):
         raise RuntimeError(_BAIDU_NO_LOGIN)
-    op, cj = _new_opener_for(P_BAIDU)
+    op, cj = _baidu_session(shot.get("_surl") or "")
     fi = file_info or (shot.get("files") or [{}])[0]
     fid = fi.get("fid")
     if not fid:

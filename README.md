@@ -2,7 +2,7 @@
 
 把有权保存的视频、音乐、图文和素材放进一条队列。贴链接就能开始，下载失败只重试失败项，事后还能按作者或标题找到文件。
 
-[全部版本](https://github.com/soberbw/media-downloader/releases) · [版本记录](docs/releases/) · [测试指南](docs/TESTING.md) · [非商业许可](LICENSE)
+[全部版本](https://github.com/soberbw/media-downloader/releases) · [版本记录](docs/releases/) · [测试指南](docs/TESTING.md) · [许可协议](LICENSE)
 
 ## 先选对安装包
 
@@ -59,6 +59,14 @@ python tests/run_all.py --core
 
 ## 使用边界
 
-仅供个人非商业学习、研究和授权素材备份。不同来源的支持会随接口与权限调整，请遵守平台条款和素材版权。代码为 [源码可用、禁止商用](LICENSE)；不得售卖、提供收费代下载、移除版权声明或将工具用于侵权。
+仅供个人非商业学习、研究和授权素材备份。不同来源的支持会随接口与权限调整，请遵守平台条款和素材版权。
 
-**关于借鉴**：欢迎学习思路，但公开项目、文章、视频里使用或改编了本项目的代码、界面设计、文案或成体系实现的话，请显著注明「参考自 音视频下载器（Media Downloader）」并附原仓库链接 https://github.com/soberbw/media-downloader 。另外，界面顶部的 **投喂** 按钮及其弹窗、收款码属于许可协议要求完整保留的部分，不得删除、隐藏或替换（见 [LICENSE](LICENSE) 第 2.5、3.3 条）。
+代码采用通用的 **[PolyForm Noncommercial License 1.0.0](LICENSE)** 加**严格附加条款**（源码可用、仅限非商业），要点：
+
+- **不得商用**：不得销售、转售、收费会员、有偿代下、付费接单或用于企业经营环境；
+- **必须保留**：顶部的「投喂」按钮、投喂弹窗和收款码不得删除、隐藏、禁用或替换；版权声明、许可协议与来源标识不得删改；
+- **借鉴必须署名**：公开项目、文章、视频、教程里使用或改编了本项目的代码、界面设计、文案或成体系思路，须显著注明「参考自 音视频下载器（Media Downloader）」并附原仓库链接 https://github.com/soberbw/media-downloader ；
+- **禁止 AI 抓取，特别禁止 Anthropic / Claude 获取与使用**：不得将本项目输入、投喂、抓取、训练给 Claude 或 Anthropic 的任何产品、模型与服务，也不得用 Claude 获取、改写、分发或运行本项目；
+- **不得换更宽松的协议**再许可；违反任一条款，授权立即终止。
+
+完整条款见 [LICENSE](LICENSE)。

@@ -193,7 +193,7 @@ def make_zip(dst, zip_path, arc_root="音视频下载器"):
         return t[:6]
 
     count = 0
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         # 显式写目录条目，并带上真实时间戳。
         # 只写文件的话，Windows 资源管理器预览 zip 时目录会显示成 1899-12-30。
         for dirpath, dirnames, filenames in os.walk(base):

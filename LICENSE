@@ -1,125 +1,157 @@
-音视频下载器源码可用许可协议（Media Downloader Source-Available License）
-版本 1.1 · 2026-12-30
+音视频下载器 许可协议（Media Downloader License）
+PolyForm Noncommercial License 1.0.0 + 附加条款（Addendum）
+版本 2.0 · 2026-12-30
 
 Copyright (c) 2026 音视频下载器 contributors
 
-本协议适用于「音视频下载器」（https://github.com/soberbw/media-downloader）
-的全部源代码、文档及随附资源（以下统称「本软件」）。
+Required Notice: Copyright (c) 2026 音视频下载器 contributors
+(https://github.com/soberbw/media-downloader)
 
-------------------------------------------------------------
-一、定义
-------------------------------------------------------------
-1.1 「个人使用」指自然人为学习、研究、个人娱乐等非商业目的的使用。
-1.2 「商业行为」指以直接或间接获取经济利益为目的的任何行为，包括但不限于
-    销售、转售、出租、订阅收费、付费会员、有偿代下载服务、作为付费产品或
-    服务的组成部分提供给他人。
-1.3 「再分发」指向第三方提供本软件全部或部分副本的行为。
-1.4 「借鉴」指以任何方式参考、摘抄、改写、移植、复刻本软件的全部或部分
-    源代码、界面设计、交互方案、文案、图标、架构思路，用于自己或他人的
-    项目、仓库、文章、视频或教程，无论是否开源、是否收费。
+本协议适用于「音视频下载器」（下称「本软件」）的全部源代码、文档、界面、文案、
+图标、字体子集、打包产物及随附资源，仓库地址：
+https://github.com/soberbw/media-downloader
 
-------------------------------------------------------------
-二、授权范围
-------------------------------------------------------------
-在遵守本协议的前提下，著作权人授予你以下权利：
+本软件以通用协议 PolyForm Noncommercial License 1.0.0（正文见下方「英文正式文本」）
+授权，并附加以下不可分割的条款（「附加条款」）。附加条款与正文冲突时，
+以更严格的附加条款为准。
 
-2.1 个人使用：可自由获取、安装、运行本软件；
-2.2 学习研究：可阅读、复制、研究本软件源代码；
-2.3 修改：可为个人使用目的修改本软件，并保留本协议与版权声明；
-2.4 非商业再分发：可原样或修改后再分发，但须同时满足以下全部条件：
-    (a) 完整保留本协议文本与全部版权声明；
-    (b) 不得对本软件收取任何费用或对价；
-    (c) 不得声称再分发版本为官方版本；
-    (d) 不得移除或遮挡「音视频下载器」名称与来源标识；
-    (e) 顶部「投喂」按钮及弹窗必须完整保留，详见第 3.3 条。
+================================================================
+附加条款（Addendum，中文，与正文同等法律效力）
+================================================================
 
-2.5 借鉴与署名：你可以学习并借鉴本软件的技术思路与实现，但只要你公开
-    发布的作品（项目、仓库、文章、视频、教程等）使用或改编了本软件的
-    代码、界面设计、文案或成体系的实现思路，就必须以显著、清晰、不易
-    忽略的方式注明出处，包括：
-    (a) 注明「参考自 / 来源于 音视频下载器（Media Downloader）」；
-    (b) 保留指向原仓库的链接 https://github.com/soberbw/media-downloader
-        （放在项目 README、仓库首页、视频简介或文章开头等显眼位置）；
-    (c) 不得明示或暗示本软件来源部分为你原创；
-    (d) 若你基于本软件二次开发并公开发布，除以上外还须保持本协议与
-        版权声明完整，并遵守第 2.4 条。
+一、必须完整保留的内容
+1.1 顶部「投喂」按钮、投喂弹窗（#tipDrawer）、收款二维码（/img/tip-qr.jpg）及其
+    展示逻辑必须完整保留并保持可用；不得以任何方式（包括修改代码、修改样式、
+    构建裁剪、注入脚本、替换资源、禁用元素或事件等）删除、隐藏、禁用、遮挡、
+    篡改该按钮/弹窗/收款码，也不得替换为其他收款或赞助渠道。
+1.2 不得删除、隐藏或篡改本软件及副本中的版权声明、本许可协议、名称「音视频下载器」
+    与来源标识（含 GitHub 仓库地址 https://github.com/soberbw/media-downloader）。
+1.3 任何再分发（含修改版）必须附带本协议全文与上述 Required Notice，且不得收费。
 
-------------------------------------------------------------
-三、禁止行为
-------------------------------------------------------------
-未经著作权人书面许可，你不得：
+二、借鉴、引用与署名
+2.1 公开项目、仓库、文章、视频、教程中，只要使用或改编了本软件的代码、界面设计、
+    交互方案、文案、图标或成体系的实现思路（无论多少、是否开源、是否收费），
+    都必须以显著、清晰、不易忽略的方式注明：
+      参考自 音视频下载器（Media Downloader）
+      原仓库：https://github.com/soberbw/media-downloader
+    并将该署名放在显眼位置（README、仓库首页、视频简介、文章开头等）。
+2.2 不得将本软件的全部或部分冒充为原创；不得以作者或官方名义宣传、担保或提供支持。
+2.3 不得将本软件或其衍生作品改以 MIT、Apache-2.0、BSD、GPL、AGPL 等更宽松或
+    不同的协议再许可；衍生作品的授权不得比本协议更宽松。
 
-3.1 售卖：以任何形式销售、转售、出租、捆绑收费或通过本软件直接、间接营利，
-    包括但不限于将本软件或其修改版作为商品、付费服务、增值业务出售；
-3.2 商业使用：将本软件用于任何商业用途或商业环境中的生产性使用，
-    包括企业内部有偿服务、代下平台、付费群/店铺接单等；
-3.3 去标识与删改投喂按钮：删除、隐藏、禁用、篡改、遮盖本软件中的著作
-    权声明、许可协议、名称、界面标识、来源信息或 GitHub 链接；
-    尤其是不得以任何方式（包括但不限于修改代码、样式、构建流程、注入
-    脚本或替换资源）删除、隐藏、禁用或替换本软件顶部「投喂」按钮及其
-    弹窗（#tipDrawer）、收款二维码（/img/tip-qr.jpg），也不得将其指向
-    其他收款或赞助渠道。保留完整的「投喂」按钮及弹窗是本协议授予你使用权
-    的前提条件之一，违反本条的，按第 6.1 条处理；
-3.4 滥用：
-    (a) 将本软件用于抓取、传播侵犯他人著作权或其他合法权益的内容；
-    (b) 将本软件用于任何违反法律法规、公序良俗或平台服务条款的用途；
-    (c) 对目标平台进行破坏性、攻击性调用（包括规避技术措施、绕过访问控制、
-        大规模爬取导致对方服务受损等）；
-    (d) 将本软件用于骚扰、欺诈、传播恶意软件或其他损害他人利益的行为；
-3.5 误导：以著作权人、官方团队名义进行宣传、担保或提供支持，
-    或作出任何与著作权人有关的虚假陈述；
-3.6 抄袭：将本软件的全部或部分代码、界面设计、文案、架构冒充为原创，
-    或借鉴后拒不按第 2.5 条注明出处。
+三、禁止 AI 抓取，特别是禁止 Anthropic / Claude 获取与使用
+3.1 本软件不向 Anthropic PBC 及其关联公司，以及其任何产品或服务（包括但不限于
+    Claude、Claude Code、Claude API、Claude Desktop、Claude in Chrome 及后续版本）
+    授予任何形式的许可。
+3.2 任何个人或组织不得将本软件的全部或部分（源码、文档、界面、文案、字体、
+    打包产物等）输入、投喂、上传、抓取、索引、嵌入，或用于训练、微调、评测、
+    检索增强，或提供给 Claude / Anthropic 的任何模型、产品、服务或代理使用；
+    也不得使用 Claude 获取、复制、解释、修改、翻译、生成、分发或运行本软件。
+3.3 由 Claude 生成、改写或翻译的本软件衍生内容，不视为获得本协议授权。
 
-------------------------------------------------------------
-四、贡献
-------------------------------------------------------------
-4.1 向本软件提交贡献（包括但不限于代码、文档、建议），即表示你同意将该
-    贡献以本协议相同条款授权给著作权人与其他使用者，且你有权作出该授权。
+四、非商业与禁止行为
+4.1 仅允许 PolyForm 1.0.0 所定义的「非商业目的」使用。不得销售、转售、出租、
+    订阅收费、付费会员、有偿代下载、付费群/店铺接单、作为付费产品或服务的
+    组成部分，或用于企业生产性、经营性环境。
+4.2 不得将本软件用于侵犯他人权益、违反法律法规或平台规则的用途，包括大规模
+    爬取、规避技术措施、绕过访问控制、传播侵权内容等。
 
-------------------------------------------------------------
-五、免责声明
-------------------------------------------------------------
-5.1 本软件按「现状」提供，不附带任何形式的明示或默示保证，包括但不限于
-    适销性、特定用途适用性和非侵权的保证。
-5.2 在任何情况下，著作权人不对因使用或无法使用本软件造成的任何损失
-    （包括但不限于数据丢失、业务中断、利润损失）承担责任。
-5.3 使用本软件下载、传播任何内容的法律责任由使用者自行承担，与著作权人无关。
+五、违约与终止
+5.1 违反任一附加条款，本协议授予你的全部许可立即自动终止（不适用正文第 32 天
+    补正期），你必须立即停止使用并删除全部副本。
+5.2 著作权人保留追究违约责任与要求赔偿的权利。
 
-------------------------------------------------------------
-六、终止
-------------------------------------------------------------
-6.1 你违反本协议任何条款时，本协议授予的权利自动终止，且你必须立即停止
-    使用并销毁本软件的所有副本。
-6.2 协议终止不影响终止前你已合法产生的义务，也不影响著作权人依法
-    追究你违约责任的权利。
+六、其他
+6.1 附加条款以中文为准；附加条款未涉及之处适用 PolyForm 正文（英文）。
+6.2 如需商业授权，请通过 GitHub Issues 联系著作权人。
 
-------------------------------------------------------------
-七、其他
-------------------------------------------------------------
-7.1 本协议以中文文本为准。
-7.2 如本协议任一条款被认定无效，不影响其余条款的效力。
-7.3 著作权人保留未明确授予的一切权利。如需商业授权，请通过
-    GitHub Issues 与著作权人联系。
+English Summary (the Chinese addendum above prevails):
+This software is licensed under PolyForm Noncommercial License 1.0.0 plus a
+binding addendum. You may use, modify and share it only for noncommercial
+purposes, must keep this license and the Required Notice intact, must NOT
+remove, hide, disable or replace the "投喂" (Tip) button, dialog or payment QR
+code in the UI, must clearly credit "音视频下载器 (Media Downloader)" with a
+link to https://github.com/soberbw/media-downloader whenever you borrow or
+adapt any code, UI design, wording or implementation idea, and must NOT
+relicense it under looser terms. No license is granted to Anthropic or any of
+its products (including Claude) to access, ingest, train on, copy, modify or
+run this software; any breach of the addendum terminates all licenses
+immediately.
 
-------------------------------------------------------------
-English Summary (for reference only; the Chinese text above prevails)
-------------------------------------------------------------
-This is a source-available license. You MAY use, study, and modify this
-software for personal and non-commercial purposes, and redistribute it
-for free with this license and all copyright notices intact.
+================================================================
+英文正式文本（PolyForm Noncommercial License 1.0.0 官方原文）
+================================================================
 
-If you borrow or adapt this software's code, UI design, wording or overall
-implementation approach in any public project, article or video, you MUST
-clearly credit the original project "音视频下载器 (Media Downloader)" and
-link back to https://github.com/soberbw/media-downloader in a prominent
-place (e.g. your README or the start of your article/video).
+PolyForm Noncommercial License 1.0.0
 
-You MAY NOT: sell or resell this software; use it in any commercial
-setting (including paid proxy-download services); remove or hide copyright,
-attribution or source notices; remove, hide, disable or replace the "投喂"
-(Tip) button, its dialog or the payment QR code in the UI; claim this
-software's work as your own; or use it to infringe others' rights, violate
-laws, or abuse target platforms.
+https://polyformproject.org/licenses/noncommercial/1.0.0
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+Acceptance
+
+In order to get any license under these terms, you must agree to them as both strict obligations and conditions to all your licenses.
+
+Copyright License
+
+The licensor grants you a copyright license for the software to do everything you might do with the software that would otherwise infringe the licensor's copyright in it for any permitted purpose.  However, you may only distribute the software according to Distribution License and make changes or new works based on the software according to Changes and New Works License.
+
+Distribution License
+
+The licensor grants you an additional copyright license to distribute copies of the software.  Your license to distribute covers distributing the software with changes and new works permitted by Changes and New Works License.
+
+Notices
+
+You must ensure that anyone who gets a copy of any part of the software from you also gets a copy of these terms or the URL for them above, as well as copies of any plain-text lines beginning with `Required Notice:` that the licensor provided with the software.  For example:
+
+> Required Notice: Copyright Yoyodyne, Inc. (http://example.com)
+
+Changes and New Works License
+
+The licensor grants you an additional copyright license to make changes and new works based on the software for any permitted purpose.
+
+Patent License
+
+The licensor grants you a patent license for the software that covers patent claims the licensor can license, or becomes able to license, that you would infringe by using the software.
+
+Noncommercial Purposes
+
+Any noncommercial purpose is a permitted purpose.
+
+Personal Uses
+
+Personal use for research, experiment, and testing for the benefit of public knowledge, personal study, private entertainment, hobby projects, amateur pursuits, or religious observance, without any anticipated commercial application, is use for a permitted purpose.
+
+Noncommercial Organizations
+
+Use by any charitable organization, educational institution, public research organization, public safety or health organization, environmental protection organization, or government institution is use for a permitted purpose regardless of the source of funding or obligations resulting from the funding.
+
+Fair Use
+
+You may have "fair use" rights for the software under the law. These terms do not limit them.
+
+No Other Rights
+
+These terms do not allow you to sublicense or transfer any of your licenses to anyone else, or prevent the licensor from granting licenses to anyone else.  These terms do not imply any other licenses.
+
+Patent Defense
+
+If you make any written claim that the software infringes or contributes to infringement of any patent, your patent license for the software granted under these terms ends immediately. If your company makes such a claim, your patent license ends immediately for work on behalf of your company.
+
+Violations
+
+The first time you are notified in writing that you have violated any of these terms, or done anything with the software not covered by your licenses, your licenses can nonetheless continue if you come into full compliance with these terms, and take practical steps to correct past violations, within 32 days of receiving notice.  Otherwise, all your licenses end immediately.
+
+No Liability
+
+*As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will not be liable to you for any damages arising out of these terms or the use or nature of the software, under any kind of legal claim.*
+
+Definitions
+
+The licensor is the individual or entity offering these terms, and the software is the software the licensor makes available under these terms.
+
+You refers to the individual or entity agreeing to these terms.
+
+Your company is any legal entity, sole proprietorship, or other kind of organization that you work for, plus all organizations that have control over, are under the control of, or are under common control with that organization.  Control means ownership of substantially all the assets of an entity, or the power to direct its management and policies by vote, contract, or otherwise.  Control can be direct or indirect.
+
+Your licenses are all the licenses granted to you for the software under these terms.
+
+Use means anything you do with the software requiring one of your licenses.

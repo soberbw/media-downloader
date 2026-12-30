@@ -1617,7 +1617,13 @@ def extract_audio_mp3(path, progress=None, title="", author="", cover="", refere
         if "matches no streams" in low or "does not contain any stream" in low:
             raise RuntimeError("这个视频没有音轨，提取不了音频")
         err = raw.splitlines()
-        raise RuntimeError("提取音频失败：%s" % (err[-1] if err else "ffmpeg 没生成文件"))
+        if err:
+            detail = err[-1]
+        elif r.returncode:
+            detail = "ffmpeg 没生成文件（退出码 %s）" % r.returncode
+        else:
+            detail = "ffmpeg 没生成文件"
+        raise RuntimeError("提取音频失败：%s" % detail)
     if title or author:
         try:
             import music

@@ -1,5 +1,5 @@
 音视频下载器源码可用许可协议（Media Downloader Source-Available License）
-版本 1.0 · 2026-11-04
+版本 1.1 · 2026-12-30
 
 Copyright (c) 2026 音视频下载器 contributors
 
@@ -14,6 +14,9 @@ Copyright (c) 2026 音视频下载器 contributors
     销售、转售、出租、订阅收费、付费会员、有偿代下载服务、作为付费产品或
     服务的组成部分提供给他人。
 1.3 「再分发」指向第三方提供本软件全部或部分副本的行为。
+1.4 「借鉴」指以任何方式参考、摘抄、改写、移植、复刻本软件的全部或部分
+    源代码、界面设计、交互方案、文案、图标、架构思路，用于自己或他人的
+    项目、仓库、文章、视频或教程，无论是否开源、是否收费。
 
 ------------------------------------------------------------
 二、授权范围
@@ -27,7 +30,19 @@ Copyright (c) 2026 音视频下载器 contributors
     (a) 完整保留本协议文本与全部版权声明；
     (b) 不得对本软件收取任何费用或对价；
     (c) 不得声称再分发版本为官方版本；
-    (d) 不得移除或遮挡「音视频下载器」名称与来源标识。
+    (d) 不得移除或遮挡「音视频下载器」名称与来源标识；
+    (e) 顶部「投喂」按钮及弹窗必须完整保留，详见第 3.3 条。
+
+2.5 借鉴与署名：你可以学习并借鉴本软件的技术思路与实现，但只要你公开
+    发布的作品（项目、仓库、文章、视频、教程等）使用或改编了本软件的
+    代码、界面设计、文案或成体系的实现思路，就必须以显著、清晰、不易
+    忽略的方式注明出处，包括：
+    (a) 注明「参考自 / 来源于 音视频下载器（Media Downloader）」；
+    (b) 保留指向原仓库的链接 https://github.com/soberbw/media-downloader
+        （放在项目 README、仓库首页、视频简介或文章开头等显眼位置）；
+    (c) 不得明示或暗示本软件来源部分为你原创；
+    (d) 若你基于本软件二次开发并公开发布，除以上外还须保持本协议与
+        版权声明完整，并遵守第 2.4 条。
 
 ------------------------------------------------------------
 三、禁止行为
@@ -38,8 +53,13 @@ Copyright (c) 2026 音视频下载器 contributors
     包括但不限于将本软件或其修改版作为商品、付费服务、增值业务出售；
 3.2 商业使用：将本软件用于任何商业用途或商业环境中的生产性使用，
     包括企业内部有偿服务、代下平台、付费群/店铺接单等；
-3.3 去标识：删除、篡改、遮盖本软件中的著作权声明、许可协议、名称、
-    界面标识或任何来源信息；
+3.3 去标识与删改投喂按钮：删除、隐藏、禁用、篡改、遮盖本软件中的著作
+    权声明、许可协议、名称、界面标识、来源信息或 GitHub 链接；
+    尤其是不得以任何方式（包括但不限于修改代码、样式、构建流程、注入
+    脚本或替换资源）删除、隐藏、禁用或替换本软件顶部「投喂」按钮及其
+    弹窗（#tipDrawer）、收款二维码（/img/tip-qr.jpg），也不得将其指向
+    其他收款或赞助渠道。保留完整的「投喂」按钮及弹窗是本协议授予你使用权
+    的前提条件之一，违反本条的，按第 6.1 条处理；
 3.4 滥用：
     (a) 将本软件用于抓取、传播侵犯他人著作权或其他合法权益的内容；
     (b) 将本软件用于任何违反法律法规、公序良俗或平台服务条款的用途；
@@ -47,7 +67,9 @@ Copyright (c) 2026 音视频下载器 contributors
         大规模爬取导致对方服务受损等）；
     (d) 将本软件用于骚扰、欺诈、传播恶意软件或其他损害他人利益的行为；
 3.5 误导：以著作权人、官方团队名义进行宣传、担保或提供支持，
-    或作出任何与著作权人有关的虚假陈述。
+    或作出任何与著作权人有关的虚假陈述；
+3.6 抄袭：将本软件的全部或部分代码、界面设计、文案、架构冒充为原创，
+    或借鉴后拒不按第 2.5 条注明出处。
 
 ------------------------------------------------------------
 四、贡献
@@ -87,9 +109,17 @@ This is a source-available license. You MAY use, study, and modify this
 software for personal and non-commercial purposes, and redistribute it
 for free with this license and all copyright notices intact.
 
+If you borrow or adapt this software's code, UI design, wording or overall
+implementation approach in any public project, article or video, you MUST
+clearly credit the original project "音视频下载器 (Media Downloader)" and
+link back to https://github.com/soberbw/media-downloader in a prominent
+place (e.g. your README or the start of your article/video).
+
 You MAY NOT: sell or resell this software; use it in any commercial
-setting (including paid proxy-download services); remove copyright or
-attribution notices; or use it to infringe others' rights, violate laws,
-or abuse target platforms.
+setting (including paid proxy-download services); remove or hide copyright,
+attribution or source notices; remove, hide, disable or replace the "投喂"
+(Tip) button, its dialog or the payment QR code in the UI; claim this
+software's work as your own; or use it to infringe others' rights, violate
+laws, or abuse target platforms.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.

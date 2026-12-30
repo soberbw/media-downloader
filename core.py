@@ -1567,6 +1567,70 @@ def probe_duration(path):
     return int(round(secs)) if secs > 0 else 0
 
 
+AUDIO_EXTS = (".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus")
+
+
+def extract_audio_mp3(path, progress=None, title="", author="", cover="", referer=""):
+    """把视频（或非 mp3 音频）抽成 192k 的 mp3。成功后删掉原文件。
+
+    抖音 / 小红书 / 直链 / HLS 这些引擎本身不做转码，之前选了「只要音频 mp3」
+    还是拿到 mp4。这里统一兜底：下完用随包 ffmpeg 抽音轨，顺手把歌名、作者、
+    封面写进 ID3（和音乐搜索结果一致），失败则保留原文件并报清楚原因。
+    """
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".mp3":
+        return path
+    ff = paths.ffmpeg_path()
+    if not ff:
+        raise RuntimeError("缺少 ffmpeg，没法提取音频；装一个 ffmpeg 再试")
+    dst = os.path.splitext(path)[0] + ".mp3"
+    if os.path.exists(dst):
+        dst = unique_path(dst)
+    try:
+        if progress:
+            progress(stage="正在提取音频…", percent=99, speed=0)
+    except Exception:
+        pass
+    cmd = [ff, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
+           "-i", path, "-vn", "-map", "0:a:0",
+           "-c:a", "libmp3lame", "-b:a", "192k", dst]
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=1800,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception as e:
+        try:
+            if os.path.exists(dst):
+                os.remove(dst)
+        except OSError:
+            pass
+        raise RuntimeError("提取音频失败：%s" % e)
+    if r.returncode != 0 or not os.path.isfile(dst) or os.path.getsize(dst) <= 1024:
+        try:
+            if os.path.exists(dst):
+                os.remove(dst)
+        except OSError:
+            pass
+        raw = (r.stderr or b"").decode("utf-8", "replace").strip()
+        low = raw.lower()
+        if "matches no streams" in low or "does not contain any stream" in low:
+            raise RuntimeError("这个视频没有音轨，提取不了音频")
+        err = raw.splitlines()
+        raise RuntimeError("提取音频失败：%s" % (err[-1] if err else "ffmpeg 没生成文件"))
+    if title or author:
+        try:
+            import music
+            music.write_id3(dst, {"title": title, "artist": author, "cover": cover},
+                            referer or "https://www.douyin.com/")
+        except Exception:
+            pass            # 标签写不进去不影响听
+    try:
+        os.remove(path)
+    except OSError:
+        pass                # 原文件被占用就先留着，mp3 已经出来了
+    return dst
+
+
 def quicktime_compatible(path, info=None):
     """这个文件双击能不能被 QuickTime 正常播。探不出来就当能播，别乱动用户的文件。"""
     ext = os.path.splitext(path)[1].lower()
@@ -2410,6 +2474,24 @@ class Manager(object):
             path, imgs = res
         else:
             path, imgs = res, []
+
+        # 「只要音频 mp3」：抖音 / 小红书 / 直链 / HLS 等引擎自己不下 mp3，
+        # 统一在这里抽音轨；yt-dlp / 视频号已经转过 mp3 的不再重复处理。
+        if (quality or "").lower() == "audio" and not imgs:
+            t.kind = "audio"
+            if (path and os.path.isfile(path)
+                    and os.path.splitext(path)[1].lower() not in AUDIO_EXTS):
+                _ref = (getattr(t, "referer", "") or {
+                    "douyin": "https://www.douyin.com/",
+                    "xiaohongshu": "https://www.xiaohongshu.com/",
+                    "kuaishou": "https://www.kuaishou.com/",
+                    "weibo": "https://weibo.com/",
+                    "bilibili": "https://www.bilibili.com/",
+                    "weixin": "https://channels.weixin.qq.com/",
+                }.get(t.platform, ""))
+                path = extract_audio_mp3(path, progress, title=t.title or "",
+                                         author=t.author or "",
+                                         cover=t.thumb or "", referer=_ref)
 
         # Mac 专属：QuickTime 播不了的格式，下完顺手转成能双击播的 mp4。
         # 放这儿而不是某个下载器里，直链 / HLS / 抖音 / B站 走哪条路都覆盖到。

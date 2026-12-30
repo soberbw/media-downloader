@@ -10,8 +10,8 @@
 
 | 系统 | 已提供对应文件的版本 | 启动 |
 | --- | --- | --- |
-| Windows | [v1.24.26 · Windows ZIP](https://github.com/soberbw/media-downloader/releases/tag/v1.24.26) | 完整解压，运行 `音视频下载器.exe`。便携包已带运行组件 |
-| Apple 芯片的 Mac | [v1.24.26 · Apple-M-Mac DMG](https://github.com/soberbw/media-downloader/releases/tag/v1.24.26) | 打开磁盘映像，把应用拖入「应用程序」。不是 Intel 版 |
+| Windows | [v1.24.27 · Windows ZIP](https://github.com/soberbw/media-downloader/releases/tag/v1.24.27) | 完整解压，运行 `音视频下载器.exe`。便携包已带运行组件 |
+| Apple 芯片的 Mac | [v1.24.27 · Apple-M-Mac DMG](https://github.com/soberbw/media-downloader/releases/tag/v1.24.27) | 打开磁盘映像，把应用拖入「应用程序」。不是 Intel 版 |
 
 上表给出已知可用的发行页，不是自动追踪的版本号。更新时也可打开「设置 → 版本与更新」。
 
@@ -31,7 +31,7 @@
 
 | 手上有什么 | 选择哪个入口 |
 | --- | --- |
-| 作品页、分享链接或已获授权的网盘链接 | 在「链接下载」提交；图文可先看缩略图，再选需要的图片 |
+| 作品页、分享链接或已获授权的网盘链接 | 在「链接下载」提交；图文可先看缩略图，再选需要的图片。抖音等视频想只要声音：设置里画质选「只要音频 mp3」，下完自动抽成 mp3（带标题/作者/封面） |
 | 歌名、片名、音效或书名 | 在「搜索」选择音乐、音效、视频、电影或电子书，核对来源和使用许可 |
 | 创作者名字或主页 / 合集链接 | 在「合集 / 主页」搜名字或贴链接，展开全部作品、勾选需要的或一键全选后批量下载（B站最完整；YouTube / 微博等走通用列表；抖音 / 小红书需刷新对应登录态） |
 | 一段需要辨认的声音 | 在音乐识别入口选文件、麦克风或系统声音；识别可能使用在线服务，只提交有权提供的片段 |

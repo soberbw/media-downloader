@@ -1701,7 +1701,7 @@ function siteIdOf(plat) {
 /* instant=true 用在「弹窗换弹窗」时：旧的直接消失，别和新弹窗在同一位置叠一下 */
 function closeAllDrawers(instant) {
   instant = instant === true;
-  ["#drawer", "#acctDrawer", "#histDrawer", "#cmsDrawer"].forEach((s) => {
+  ["#drawer", "#acctDrawer", "#histDrawer", "#cmsDrawer", "#tipDrawer"].forEach((s) => {
     const el = $(s);
     if (!el) return;
     el.inert = true;
@@ -1729,12 +1729,14 @@ $("#openDir").onclick = async () => {
 
 $("#openSet").onclick = openDrawer;
 $("#closeSet").onclick = closeAllDrawers;
+if ($("#openTip")) $("#openTip").onclick = () => showDrawer("#tipDrawer", "#closeTip");
+if ($("#closeTip")) $("#closeTip").onclick = closeAllDrawers;
 $("#openAcct").onclick = () => openAcct();
 $("#closeAcct").onclick = closeAllDrawers;
 $("#mask").onclick = closeAllDrawers;
 
 // 弹窗满屏铺着，点卡片外面的空白等于点遮罩，一样关掉
-["#drawer", "#acctDrawer", "#histDrawer", "#cmsDrawer"].forEach((s) => {
+["#drawer", "#acctDrawer", "#histDrawer", "#cmsDrawer", "#tipDrawer"].forEach((s) => {
   const el = $(s);
   if (!el) return;
   el.addEventListener("mousedown", (e) => {

@@ -3925,9 +3925,7 @@ body:not(.shell-webview) { --titlebar: #e3e3e3; }
 }
 
 /* ---------- 投喂：任务卡旁的小心意，扫码请作者喝咖啡 ---------- */
-/* 顶部按钮：与「历史 / 下载目录 / 设置」完全同款，只多一个同色小爱心 */
-.tip-btn .tip-ico { flex: none; opacity: .78; transition: transform .18s ease; }
-.tip-btn:hover .tip-ico { transform: scale(1.15); opacity: 1; }
+/* 顶部「投喂」按钮：与「历史 / 下载目录 / 设置」完全同款，无额外样式 */
 
 .tip-card { max-width: 580px; }
 

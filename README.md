@@ -10,8 +10,8 @@
 
 | 系统 | 已提供对应文件的版本 | 启动 |
 | --- | --- | --- |
-| Windows | [v1.24.27 · Windows ZIP](https://github.com/soberbw/media-downloader/releases/tag/v1.24.27) | 完整解压，运行 `音视频下载器.exe`。便携包已带运行组件 |
-| Apple 芯片的 Mac | [v1.24.27 · Apple-M-Mac DMG](https://github.com/soberbw/media-downloader/releases/tag/v1.24.27) | 打开磁盘映像，把应用拖入「应用程序」。不是 Intel 版 |
+| Windows | [v1.24.34 · Windows ZIP](https://github.com/soberbw/media-downloader/releases/tag/v1.24.34) | 完整解压，运行 `音视频下载器.exe`。便携包已带运行组件 |
+| Apple 芯片的 Mac | [v1.24.34 · Apple-M-Mac DMG](https://github.com/soberbw/media-downloader/releases/tag/v1.24.34) | 打开磁盘映像，把应用拖入「应用程序」。不是 Intel 版 |
 
 上表给出已知可用的发行页，不是自动追踪的版本号。更新时也可打开「设置 → 版本与更新」。
 

@@ -317,7 +317,7 @@ def main():
     doc = os.path.join(BASE, "使用说明.txt")
     if os.path.isfile(doc):
         try:
-            with open(doc, encoding="utf-8") as f:
+            with open(doc, encoding="utf-8-sig") as f:
                 text = f.read()
             with open(os.path.join(BASE, "version.txt"), encoding="utf-8") as f:
                 ver = f.read().strip()

@@ -32,7 +32,11 @@ import time
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # downloads 是程序运行时的默认落盘目录（paths.downloads_dir），开发机上攒着
 # 自己下过的歌和素材；跟 cookies 一样属于「我的东西」，不能跟着包发出去
-COPY_SKIP = {"cookies", "下载的文件", "downloads", "__pycache__", "logs"}
+COPY_SKIP = {"cookies", "下载的文件", "downloads", "__pycache__", "logs",
+             "tests", "Temp"}
+# 精简版（--slim）不打包内置 Electron 壳，窗口交给系统自带的 Edge / Chrome 独立窗口，
+# 整包能从 ~175MB 降到 ~75MB；功能不变，electron 目录也用不到，一并去掉。
+SLIM_SKIP = {"electron-dist", "electron"}
 PRIVATE_QUEUE = {"queue.json", "queue.json.tmp", "history.json.tmp"}
 
 
@@ -65,16 +69,17 @@ def is_dev_leftover(name):
             or low.startswith(".icon_refresh") or low in ("thumbs.db", "desktop.ini", ".runtime-port"))
 
 
-def copy_base(src, dst):
+def copy_base(src, dst, slim=False):
     """把现有便携版整份拷过来，去掉登录态、下载的文件和开发残留。"""
+    skip = COPY_SKIP | SLIM_SKIP if slim else COPY_SKIP
     for root, dirs, files in os.walk(src):
         dirs[:] = [d for d in dirs
-                   if d not in COPY_SKIP and d != "__pycache__" and not is_dev_leftover(d)]
+                   if d not in skip and not is_dev_leftover(d)]
         rel = os.path.relpath(root, src)
         target = os.path.join(dst, rel) if rel != "." else dst
         os.makedirs(target, exist_ok=True)
         for f in files:
-            if f.lower() in PRIVATE_QUEUE or is_dev_leftover(f):
+            if f.lower() in PRIVATE_QUEUE or is_dev_leftover(f) or f.lower() == "debug.log":
                 continue
             shutil.copy2(os.path.join(root, f), os.path.join(target, f))
     os.makedirs(os.path.join(dst, "下载的文件"), exist_ok=True)
@@ -238,6 +243,9 @@ def main():
     ap.add_argument("--src", default="",
                     help="以哪份便携版为底（默认：桌面\\音视频下载器）")
     ap.add_argument("--no-zip", action="store_true", help="只出文件夹，不压 zip")
+    ap.add_argument("--slim", action="store_true",
+                    help="精简版：不带内置 Electron 壳（窗口用系统 Edge/Chrome 打开），体积约省一半")
+    ap.add_argument("--zip-out", default="", help="zip 输出到哪个路径（默认：副本文件夹同名的 .zip）")
     a = ap.parse_args()
 
     desk = default_desktop()
@@ -255,14 +263,19 @@ def main():
         return 1
 
     print("底包：", src)
-    copy_base(src, dst)
-    print("已复制（不含 cookies / 下载的文件）")
+    copy_base(src, dst, slim=a.slim)
+    print("已复制（不含 cookies / 下载的文件%s）" % (" / 内置窗口" if a.slim else ""))
 
     if not ensure_exe(src, dst):
         return 1
     if not refresh_code(dst):
         print("!! 刷新代码失败，副本可能是旧版。看上面的报错。")
         return 1
+    if a.slim:
+        # build_portable 看到源码目录里有 node_modules/electron 就会把壳拷回来，
+        # 精简版不需要它，刷新完再清一次
+        for name in SLIM_SKIP:
+            shutil.rmtree(os.path.join(dst, "程序", name), ignore_errors=True)
     clean(dst)
 
     # 入口：发给别人的包不能带 .lnk（它存的是这台机器的绝对路径，换台电脑就是死链）。
@@ -279,12 +292,21 @@ def main():
             print("!! 生成通用入口失败：", e)
         subprocess.run(["attrib", "+h", os.path.join(dst, "程序")], check=False)
 
+    if a.slim:
+        # 精简版说明：告诉对方窗口是系统浏览器开的，不是少了东西
+        doc = os.path.join(dst, "使用说明.txt")
+        try:
+            with open(doc, "a", encoding="utf-8") as f:
+                f.write("\n（这是精简版：窗口由系统自带的 Edge / Chrome 打开，功能和完整版一样）\n")
+        except OSError as e:
+            print("!! 精简版说明没写进去：", e)
+
     total = sum(os.path.getsize(os.path.join(r_, f))
                 for r_, _, fs in os.walk(dst) for f in fs)
     print("副本完成：%.1f MB -> %s" % (total / 1048576.0, dst))
 
     if not a.no_zip:
-        make_zip(dst, dst + ".zip", arc_root="音视频下载器")
+        make_zip(dst, a.zip_out or (dst + ".zip"), arc_root="音视频下载器")
     print("\n把 %s（或那个 zip）发给对方，解压后双击「音视频下载器.exe」；" % os.path.basename(dst))
     print("公司电脑拦 exe 就双击「音视频下载器-公司.bat」。什么都不用装。")
     return 0

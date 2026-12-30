@@ -13,6 +13,7 @@ import os
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -97,64 +98,163 @@ def _opener(pid, cfg):
         handlers.append(urllib.request.ProxyHandler({
             "http": proxy, "https": proxy,
         }))
+    cj = None
     if ck and os.path.isfile(ck):
         try:
             cj = http.cookiejar.MozillaCookieJar(ck)
             cj.load(ignore_discard=True, ignore_expires=True)
-            handlers.append(urllib.request.HTTPCookieProcessor(cj))
         except Exception:
-            pass
+            cj = None
+    if cj is None:
+        cj = http.cookiejar.CookieJar()
+    handlers.append(urllib.request.HTTPCookieProcessor(cj))
     op = urllib.request.build_opener(*handlers)
+    op.vdl_jar = cj          # 给 _ensure_buvid 补匿名设备 Cookie 用
     with _cache_lock:
         _opener_cache.clear()
         _opener_cache[key] = (time.time(), op)
     return op
 
 
+# 匿名设备指纹（没登录 / Cookie 里没有 buvid3 时补上）：B 站风控对缺 buvid3 的请求
+# 更容易回 -352，取一次能管很久；登录用户 cookie 文件里本来就有，直接跳过
+_buvid_cache = {"at": 0.0, "b3": "", "b4": ""}
+
+
+def _ensure_buvid(op):
+    jar = getattr(op, "vdl_jar", None)
+    if jar is None:
+        return
+    try:
+        if any(c.name == "buvid3" and c.value for c in jar):
+            return
+    except Exception:
+        return
+    now = time.time()
+    with _cache_lock:
+        b3, b4 = _buvid_cache["b3"], _buvid_cache["b4"]
+        fresh = bool(b3) and now - _buvid_cache["at"] < 12 * 3600
+    if not fresh:
+        b3 = b4 = ""
+        try:
+            req = urllib.request.Request(
+                "https://api.bilibili.com/x/frontend/finger/spi",
+                headers={"User-Agent": UA, "Referer": "https://www.bilibili.com/"})
+            with op.open(req, timeout=8) as r:
+                d = json.loads(r.read().decode("utf-8", "ignore"))
+            data = d.get("data") or {}
+            b3 = str(data.get("b_3") or "")
+            b4 = str(data.get("b_4") or "")
+            if b3:
+                with _cache_lock:
+                    _buvid_cache.update({"at": now, "b3": b3, "b4": b4})
+        except Exception:
+            return
+    if not b3:
+        return
+    exp = int(now) + 365 * 86400
+    for name, val in (("buvid3", b3), ("buvid4", b4), ("b_nut", str(int(now)))):
+        if not val:
+            continue
+        try:
+            jar.set_cookie(http.cookiejar.Cookie(
+                version=0, name=name, value=val, port=None, port_specified=False,
+                domain=".bilibili.com", domain_specified=True, domain_initial_dot=True,
+                path="/", path_specified=True, secure=True, expires=exp,
+                discard=False, comment=None, comment_url=None, rest={}, rfc2109=False))
+        except Exception:
+            pass
+
+
 def _wbi_mixin(cfg, fresh=False):
     now = time.time()
     if not fresh and now - _wbi_cache["at"] < 600 and _wbi_cache["mix"]:
         return _wbi_cache["mix"]
+    if fresh:
+        # bili_web 自己也缓存了 10 分钟，不动它的话「强制刷新」拿回来的还是旧密钥
+        try:
+            bili_web._WBI_CACHE["at"] = 0.0
+        except Exception:
+            pass
     try:
         mix = bili_web._wbi_keys(_opener("bilibili", cfg))
     except Exception:
         mix = ""
+    if not mix:
+        # 刷新失败（比如 nav 也被风控了）就先用旧密钥，别把签名丢了裸奔
+        mix = _wbi_cache["mix"]
     if mix:
         _wbi_cache.update({"at": now, "mix": mix})
     return mix
 
 
+_BILI_RISK_MSG = ("B站风控拦了一下（列表暂时取不到），等几秒再点「查找」重试就行；"
+                  "如果一直不行，去「账号」面板登录一下 B站，登录态更不容易被风控")
+_BILI_HEADERS = {
+    "User-Agent": UA,
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "zh-CN,zh;q=0.9",
+    "Origin": "https://www.bilibili.com",
+    "Sec-Fetch-Site": "same-site",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Dest": "empty",
+    "sec-ch-ua": '"Chromium";v="131", "Not_A Brand";v="24", "Google Chrome";v="131"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+}
+
+
 def _bili_api(path, params, cfg, referer=BILI_REFERER, signed=True, retry=True):
+    """调 B 站网页接口。
+
+    `arc/search` 这类接口会间歇性回 -352（风控校验失败）或 HTTP 412（请求被拦截），
+    本质是 IP/会话级的短时风控，几秒后自己就恢复。以前直接把错误抛给用户，界面上只
+    剩「风控校验失败」和一片空白；这里补上浏览器头 + 匿名 buvid，被拦了等一会儿刷新
+    WBI 密钥重试（最多 3 次），仍不行再给出「等几秒再点查找」的人话提示。
+    """
     params = dict(params or {})
-    mix = _wbi_mixin(cfg) if signed else ""
-    if mix:
-        qs = bili_web._signed(params, mix)
-        url = "https://api.bilibili.com" + path + "?" + qs
-    else:
-        url = "https://api.bilibili.com" + path + "?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers={
-        "User-Agent": UA,
-        "Referer": referer,
-        "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "zh-CN,zh;q=0.9",
-        "Origin": "https://www.bilibili.com",
-    })
-    try:
-        with _opener("bilibili", cfg).open(req, timeout=12) as r:
-            d = json.loads(r.read().decode("utf-8", "ignore"))
-    except Exception as e:
-        raise RuntimeError("B站接口没连上：%s" % str(e)[:100])
-    code = d.get("code")
-    if code not in (0, None):
-        # -403 常常是 WBI 密钥过期，刷新一次再试
+    for attempt in range(3):
+        mix = _wbi_mixin(cfg, fresh=attempt > 0) if signed else ""
+        if mix:
+            qs = bili_web._signed(params, mix)
+            url = "https://api.bilibili.com" + path + "?" + qs
+        else:
+            url = "https://api.bilibili.com" + path + "?" + urllib.parse.urlencode(params)
+        headers = dict(_BILI_HEADERS)
+        headers["Referer"] = referer
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            op = _opener("bilibili", cfg)
+            _ensure_buvid(op)
+            with op.open(req, timeout=12) as r:
+                d = json.loads(r.read().decode("utf-8", "ignore"))
+        except urllib.error.HTTPError as e:
+            if e.code in (412, 429) and attempt < 2:
+                _wbi_cache["at"] = 0.0
+                time.sleep(1.6 + attempt * 1.6)
+                continue
+            if e.code == 412:
+                raise RuntimeError(_BILI_RISK_MSG)
+            raise RuntimeError("B站接口没连上：%s" % str(e)[:100])
+        except Exception as e:
+            raise RuntimeError("B站接口没连上：%s" % str(e)[:100])
+        code = d.get("code")
+        if code in (0, None):
+            return d.get("data") or {}
+        # -352 风控 / -412 拦截：等几秒、刷新密钥再试；-403 多半是 WBI 密钥过期
+        if code in (-352, -412) and attempt < 2:
+            _wbi_cache["at"] = 0.0
+            time.sleep(1.6 + attempt * 1.6)
+            continue
         if code == -403 and signed and retry:
             _wbi_cache["at"] = 0.0
             return _bili_api(path, params, cfg, referer, signed, False)
+        if code in (-352, -412):
+            raise RuntimeError(_BILI_RISK_MSG)
         msg = str(d.get("message") or "返回异常")
-        if code in (-403, -412):
+        if code == -403:
             msg += "（去「账号」面板刷新一下 B站 Cookie 再试）"
         raise RuntimeError("B站：%s" % msg[:100])
-    return d.get("data") or {}
 
 
 def _creator_card_bili(x):
@@ -235,15 +335,123 @@ def _bili_creator(mid, cfg, fallback_name=""):
     return c
 
 
-def _bili_space(mid, cfg, page=1, limit=30, order="pubdate", keyword=""):
+def _bili_space_search(mid, name, cfg, page, limit, order, keyword, creator=None):
+    """主页接口被风控时的兜底：用 B站搜索接口按 UP 主名字搜视频，再按 mid 过滤。
+
+    搜索结果里会混进别人的视频，所以按 mid 过滤后每页条数不固定；一页不够就顺着
+    往下多翻两页搜索，尽量凑够 limit 条。拿不到任何结果返回 None，交回原错误。
+    """
+    name = str(name or "").strip()
+    if not name or name == "B站 UP 主":
+        return None
+    kw = name if not keyword else (name + " " + str(keyword))
+    cur = max(1, int(page or 1))
+    collected, seen = [], set()
+    num_pages = 0
+    last_page = cur
+    raw_any = False
+    for _ in range(3):
+        params = {"search_type": "video", "keyword": kw,
+                  "order": order if order in ("pubdate", "click", "stow") else "pubdate",
+                  "page": cur, "page_size": 50}
+        data = _bili_api("/x/web-interface/wbi/search/type", params, cfg,
+                         referer="https://search.bilibili.com/")
+        res = data.get("result") or []
+        try:
+            num_pages = int(data.get("numPages") or 0)
+        except (TypeError, ValueError):
+            num_pages = 0
+        if res:
+            raw_any = True
+        for r0 in res:
+            if str(r0.get("mid")) != str(mid):
+                continue
+            bvid = str(r0.get("bvid") or "")
+            low = bvid.lower()
+            if not bvid or low in seen:
+                continue
+            seen.add(low)
+            title = html.unescape(re.sub(r"<[^>]+>", "", str(r0.get("title") or "")))
+            pic = _https(r0.get("pic"))
+            try:
+                views = int(r0.get("play") or 0)
+            except (TypeError, ValueError):
+                views = 0
+            collected.append({
+                "id": "bilibili:" + low,
+                "url": "https://www.bilibili.com/video/" + bvid,
+                "title": title,
+                "author": html.unescape(str(r0.get("author") or name)),
+                "cover": pic, "thumb": pic,
+                "duration": _dur(r0.get("duration")),
+                "date": _fmt_date(r0.get("pubdate")),
+                "platform": "bilibili",
+                "views": views,
+            })
+        last_page = cur
+        if not res or (num_pages and cur >= num_pages):
+            break
+        cur += 1
+        if len(collected) >= max(limit, 30):
+            break
+    if creator is None:
+        creator = _bili_creator(mid, cfg, name)
+    if not collected:
+        return None if not raw_any else {
+            "ok": True, "mode": "videos", "creator": creator,
+            "items": [], "total": 0, "has_more": False, "next": "",
+            "order": order, "keyword": keyword,
+            "hint": "B站主页接口被风控拦了，搜索兜底也没找到这个号的作品；稍等几秒再点「查找」重试",
+        }
+    has_more = bool(num_pages and last_page < num_pages)
+    return {
+        "ok": True, "mode": "videos", "creator": creator,
+        "items": collected, "total": 0, "has_more": has_more,
+        "next": str(last_page + 1) if has_more else "",
+        "order": order, "keyword": keyword,
+        "hint": "B站主页接口被风控拦了，先用搜索接口兜底列出（可能不全；稍等几秒再点「查找」可刷新完整列表）",
+    }
+
+
+def _bili_space(mid, cfg, page=1, limit=30, order="pubdate", keyword="",
+                name_hint=""):
     # B站 单页最多认 50 条，ps=60 会直接报「请求错误」
     limit = max(5, min(50, int(limit or 30)))
     params = {"mid": mid, "ps": limit, "pn": page,
               "order": order or "pubdate", "platform": "web"}
     if keyword:
         params["keyword"] = keyword
-    data = _bili_api("/x/space/wbi/arc/search", params, cfg,
-                     referer="https://space.bilibili.com/%s/video" % mid)
+    try:
+        data = _bili_api("/x/space/wbi/arc/search", params, cfg,
+                         referer="https://space.bilibili.com/%s/video" % mid)
+    except RuntimeError as e:
+        # 主页接口被风控（-352 / 412）时，用搜索接口按名字兜底列一批，别让页面空着。
+        # 匿名状态下 acc/info 也可能一起被拦：优先用前端点进来时带的 UP 主名字，
+        # 有名字就不再去等 acc/info 重试，直接查搜索接口，省掉十来秒的空等。
+        fb = None
+        try:
+            name = str(name_hint or "").strip()
+            creator = None
+            if not name:
+                meta = _bili_creator(mid, cfg)
+                name = str(meta.get("name") or "").strip()
+                if name and name != "B站 UP 主":
+                    creator = meta
+                else:
+                    name = ""
+            if name:
+                if creator is None:
+                    creator = {"id": "bili:" + str(mid), "platform": "bilibili",
+                               "platform_name": "B站", "name": name,
+                               "url": "https://space.bilibili.com/%s" % mid,
+                               "avatar": "", "fans": 0, "desc": ""}
+                fb = _bili_space_search(mid, name, cfg, page, limit, order,
+                                        keyword, creator)
+        except Exception:
+            fb = None
+        if fb is not None and fb.get("items"):
+            return fb
+        raise e
     pg = data.get("page") or {}
     vlist = (data.get("list") or {}).get("vlist") or []
     total = int(pg.get("count") or 0)
@@ -503,7 +711,7 @@ def is_creator_url(url):
 
 
 def resolve(query, cfg=None, cursor="", limit=30, order="pubdate", keyword="",
-            refresh=False):
+            refresh=False, name_hint=""):
     """入口：URL -> 直接列作品；名字 -> 返回候选创作者。"""
     cfg = cfg or {}
     q = str(query or "").strip()
@@ -536,7 +744,8 @@ def resolve(query, cfg=None, cursor="", limit=30, order="pubdate", keyword="",
         if "bilibili.com" in h:
             m = re.search(r"(?:^|/)space/(\d+)", p) or re.search(r"^/(\d+)(?:/video)?/?$", p)
             if m and not re.search(r"/lists/\d+", p):
-                r = _bili_space(m.group(1), cfg, page, limit, order, keyword)
+                r = _bili_space(m.group(1), cfg, page, limit, order, keyword,
+                                name_hint=name_hint)
             else:
                 r = _ytdlp_flat(url, cfg, page, limit)
         elif "douyin.com" in h or "iesdouyin.com" in h:

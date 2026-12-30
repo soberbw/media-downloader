@@ -41,7 +41,7 @@ import login as login_mod  # noqa: E402
 import picker  # noqa: E402
 import updater as updater_mod  # noqa: E402
 
-APP_VERSION = "1.24.36"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
+APP_VERSION = "1.24.37"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
 UPDATE_REPO = "soberbw/media-downloader"
 
 # 识曲上传的上限（base64 长度）。20MB 原文件约 27MB base64，够一段音频了。
@@ -1103,7 +1103,8 @@ class Handler(BaseHTTPRequestHandler):
                     limit=data.get("limit") or 30,
                     order=str(data.get("order") or "pubdate"),
                     keyword=str(data.get("keyword") or ""),
-                    refresh=bool(data.get("refresh")))
+                    refresh=bool(data.get("refresh")),
+                    name_hint=str(data.get("name_hint") or ""))
             except Exception as e:
                 r = {"ok": False, "error": "列举失败：" + str(e)[:140],
                      "mode": "videos", "items": []}

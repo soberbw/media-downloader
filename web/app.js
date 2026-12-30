@@ -4622,7 +4622,7 @@ function renderCreator() {
         const kw = $("#cKw");
         if (kw) kw.value = "";
         cCreator = c;
-        creatorResolve(c.url, "", false, false);
+        creatorResolve(c.url, "", false, false, c.name);
       };
     });
     return;
@@ -4697,7 +4697,7 @@ async function creatorExpandAll(btn) {
   toast(`已展开 ${cItems.length} 条` + (cHasMore ? "（到上限，可继续点展开）" : "，全部已选中"));
 }
 
-async function creatorResolve(q, cursor, append, refresh) {
+async function creatorResolve(q, cursor, append, refresh, nameHint) {
   q = (q || "").trim();
   if (!q) { toast("输入创作者名字或主页链接"); return; }
   const seq = ++cSeq;
@@ -4709,7 +4709,7 @@ async function creatorResolve(q, cursor, append, refresh) {
   try {
     r = await post("/api/creator/resolve", {
       q, cursor: cursor || "", limit: 30, order: cOrder,
-      keyword: cKeyword, refresh: !!refresh,
+      keyword: cKeyword, refresh: !!refresh, name_hint: nameHint || "",
     });
   } catch (e) {
     if (seq !== cSeq) return;

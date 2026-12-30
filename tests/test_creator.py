@@ -105,6 +105,98 @@ def test_bili_space_clamps_ps():
         creator._bili_creator = orig_meta
 
 
+def test_bili_space_falls_back_to_search():
+    """主页接口被风控时，改用搜索接口按名字兜底并只留该 UP 主的作品。"""
+    calls = []
+    orig_api = creator._bili_api
+    orig_meta = creator._bili_creator
+    try:
+        creator._bili_creator = lambda *a, **kw: {"name": "UP主A", "id": "bili:1"}
+
+        def fake_api(path, params, cfg, **kw):
+            calls.append((path, dict(params)))
+            if path.endswith("/arc/search"):
+                raise RuntimeError("B站风控拦了一下（列表暂时取不到）")
+            if int(params.get("page") or 1) != 1:
+                return {"numPages": 10, "result": []}
+            return {"numPages": 10, "result": [
+                {"mid": 1, "bvid": "BV1aaaa", "title": "<em>标题</em>A",
+                 "author": "UP主A", "duration": "1:02", "pubdate": 1700000000,
+                 "play": 12, "pic": "//i0.hdslb.com/a.jpg"},
+                {"mid": 2, "bvid": "BV1bbbb", "title": "别人的", "author": "别人"},
+                {"mid": "1", "bvid": "BV1cccc", "title": "标题C", "author": "UP主A",
+                 "duration": "3:04"},
+            ]}
+
+        creator._bili_api = fake_api
+        r = creator._bili_space("1", {}, page=1, limit=30)
+        assert r["ok"] and len(r["items"]) == 2, r
+        assert r["items"][0]["title"] == "标题A", r["items"][0]
+        assert r["items"][0]["cover"] == "https://i0.hdslb.com/a.jpg"
+        assert r["items"][1]["duration"] == 184
+        assert any(c[0] == "/x/web-interface/wbi/search/type" for c in calls), calls
+        assert r["has_more"] and r["next"] == "3", r
+        assert "兜底" in r["hint"], r["hint"]
+
+        # acc/info 也被风控（拿不到名字）时，用前端点进来带的 name_hint 照样能兜底
+        creator._bili_creator = lambda *a, **kw: {"name": "B站 UP 主", "id": "bili:1"}
+        r2 = creator._bili_space("1", {}, page=1, limit=30, name_hint="UP主A")
+        assert r2["ok"] and len(r2["items"]) == 2, r2
+    finally:
+        creator._bili_api = orig_api
+        creator._bili_creator = orig_meta
+
+
+def test_bili_risk_retry():
+    """风控 412 / -352 要自动等一下重试，不能直接把空白甩给用户。"""
+    import io
+    import json as _json
+    import urllib.error
+
+    calls = {"n": 0}
+
+    class Resp(object):
+        def __init__(self, obj):
+            self.obj = obj
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return _json.dumps(self.obj).encode("utf-8")
+
+    class Op(object):
+        vdl_jar = None
+
+        def open(self, req, timeout=0):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url, 412, "Precondition Failed", {}, io.BytesIO(b""))
+            if calls["n"] == 2:
+                return Resp({"code": -352, "message": "风控校验失败", "data": {}})
+            return Resp({"code": 0, "data": {"ok": True}})
+
+    orig = (creator._opener, creator._ensure_buvid, creator._wbi_mixin,
+            creator.time.sleep, creator._wbi_cache.get("mix", ""))
+    creator._wbi_cache["mix"] = "0123456789abcdef0123456789abcdef"
+    creator._opener = lambda pid, cfg: Op()
+    creator._ensure_buvid = lambda op: None
+    creator._wbi_mixin = lambda cfg, fresh=False: creator._wbi_cache["mix"]
+    creator.time.sleep = lambda s: None
+    try:
+        d = creator._bili_api("/x/space/wbi/arc/search", {"mid": "1"}, {"proxy": ""})
+        assert d == {"ok": True}, d
+        assert calls["n"] == 3, calls
+    finally:
+        creator._opener, creator._ensure_buvid, creator._wbi_mixin, creator.time.sleep = orig[:4]
+        creator._wbi_cache["mix"] = orig[4]
+        creator._opener_cache.clear()
+
+
 def test_search_creators_sort_and_route():
     orig = creator._bili_api
     try:

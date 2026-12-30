@@ -41,7 +41,7 @@ import login as login_mod  # noqa: E402
 import picker  # noqa: E402
 import updater as updater_mod  # noqa: E402
 
-APP_VERSION = "1.24.27"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
+APP_VERSION = "1.24.28"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
 UPDATE_REPO = "soberbw/media-downloader"
 
 # 识曲上传的上限（base64 长度）。20MB 原文件约 27MB base64，够一段音频了。
@@ -1661,6 +1661,54 @@ class Handler(BaseHTTPRequestHandler):
                 save_cfg(CFG)
                 MANAGER.set_config(CFG)
             self._json({"ok": True, "config": CFG})
+
+        elif p == "/api/extract_audio":
+            # 任务卡上的「提取音频」：视频已经下好了，就地抽一条 mp3 出来，
+            # 原视频留着不动（和「只要音频 mp3」那种下完删原片不同）。
+            tid = str(data.get("id") or "")
+            with MANAGER.lock:
+                t = MANAGER.tasks.get(tid)
+                if not t or t.status not in ("done", "partial"):
+                    t = None
+                else:
+                    path = t.filepath or ""
+                    title, author, thumb = t.title or "", t.author or "", t.thumb or ""
+                    ref = getattr(t, "referer", "") or ""
+            if not t:
+                self._json({"ok": False, "error": "这条任务还没有可提取的文件"})
+                return
+            if not path or not os.path.isfile(path):
+                self._json({"ok": False, "error": "找不到原文件，可能已移动、改名或删除"})
+                return
+            ext = os.path.splitext(path)[1].lower()
+            if ext == ".mp3":
+                self._json({"ok": False, "error": "这条任务本身已经是 mp3，不用再提取"})
+                return
+            if ext not in (".mp4", ".mov", ".mkv", ".webm", ".ts", ".flv", ".m4v", ".avi",
+                           ".wmv", ".mpg", ".mpeg", ".3gp", ".m2ts", ".f4v",
+                           ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma"):
+                self._json({"ok": False, "error": "这条任务不是音视频文件，提取不了音频"})
+                return
+            dst = os.path.splitext(path)[0] + ".mp3"
+            if os.path.isfile(dst) and os.path.getsize(dst) > 1024:
+                # 之前提过一次了，直接定位过去，别重复生成「xxx(1).mp3」
+                try:
+                    _reveal_file(dst)
+                except Exception:
+                    pass
+                self._json({"ok": True, "path": dst, "existed": True})
+                return
+            try:
+                out = core.extract_audio_mp3(path, title=title, author=author,
+                                             cover=thumb, referer=ref, keep_source=True)
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)})
+                return
+            try:
+                _reveal_file(out)
+            except Exception:
+                pass
+            self._json({"ok": True, "path": out})
 
         elif p == "/api/open":
             target = data.get("path") or CFG.get("out_dir")

@@ -367,6 +367,7 @@ function makeCard(t) {
     </div>
     <div class="acts">
       <button class="open" title="打开所在文件夹">打开</button>
+      <button class="extract_audio" title="把这个视频的音轨提取成 mp3（原视频保留）" hidden>提取音频</button>
       <button class="fix" hidden></button>
       <button class="diagnose" title="复制诊断信息" aria-label="复制诊断信息" hidden>诊断</button>
       <button class="retry" title="重试">重试</button>
@@ -376,6 +377,28 @@ function makeCard(t) {
   el.querySelector(".open").onclick = () => post("/api/open", { id: t.id }).then((r) => {
     if (!r.ok) toast(r.error || "文件还没下载好");
   });
+  el.querySelector(".extract_audio").onclick = async (ev) => {
+    const btn = ev.currentTarget;
+    if (btn.dataset.busy) return;
+    btn.dataset.busy = "1";
+    btn.disabled = true;
+    btn.textContent = "提取中…";
+    try {
+      const r = await post("/api/extract_audio", { id: t.id });
+      if (r.ok) {
+        const name = String(r.path || "").split(/[\\/]/).pop();
+        toast(r.existed ? `之前已经提取过：${name}` : `已提取音频：${name}`);
+      } else {
+        toast(r.error || "提取音频失败");
+      }
+    } catch (e) {
+      toast("连不上下载器，稍后再试");
+    } finally {
+      btn.dataset.busy = "";
+      btn.disabled = false;
+      btn.textContent = "提取音频";
+    }
+  };
   el.querySelector(".retry").onclick = async (ev) => {
     const btn = ev.currentTarget;
     btn.disabled = true;
@@ -573,6 +596,9 @@ function updateCard(el, t) {
   el.querySelector(".cancel").style.display =
     t.can_cancel !== false && (t.status === "queued" || t.status === "running") ? "" : "none";
   el.querySelector(".open").style.display = openable ? "" : "none";
+  const audioSrc = /\.(mp4|mov|mkv|webm|ts|flv|m4v|avi|wmv|mpg|mpeg|3gp|m2ts|f4v|m4a|aac|wav|flac|ogg|opus|wma)$/i;
+  const extractBtn = el.querySelector(".extract_audio");
+  extractBtn.hidden = !(openable && t.filepath && audioSrc.test(t.filepath));
 
   const fav = el.querySelector(".fav");
   // 图集没有封面，就拿第一张当缩略图

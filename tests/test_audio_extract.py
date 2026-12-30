@@ -68,6 +68,15 @@ def main():
         head = f.read(4096)
     check("写入 ID3 标题/作者", head[:3] == b"ID3" and b"TIT2" in head and b"TPE1" in head)
 
+    # 1b) keep_source=True：提取 mp3 但保留原视频（任务卡「提取音频」按钮用）
+    src2 = os.path.join(TMP, "keep.mp4")
+    check("生成保留原片测试视频", make_video(ff, src2))
+    out2 = core.extract_audio_mp3(src2, keep_source=True)
+    check("保留原片时 mp3 产出",
+          out2.lower().endswith(".mp3") and os.path.isfile(out2)
+          and os.path.getsize(out2) > 1024, out2)
+    check("保留原片时原视频还在", os.path.isfile(src2))
+
     # 2) 已经是 mp3：原样返回，不重复转码
     same = core.extract_audio_mp3(out, prog)
     check("mp3 直通不重复处理", same == out and os.path.isfile(out))

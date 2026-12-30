@@ -1570,8 +1570,9 @@ def probe_duration(path):
 AUDIO_EXTS = (".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus")
 
 
-def extract_audio_mp3(path, progress=None, title="", author="", cover="", referer=""):
-    """把视频（或非 mp3 音频）抽成 192k 的 mp3。成功后删掉原文件。
+def extract_audio_mp3(path, progress=None, title="", author="", cover="", referer="",
+                      keep_source=False):
+    """把视频（或非 mp3 音频）抽成 192k 的 mp3。默认成功后删掉原文件。
 
     抖音 / 小红书 / 直链 / HLS 这些引擎本身不做转码，之前选了「只要音频 mp3」
     还是拿到 mp4。这里统一兜底：下完用随包 ffmpeg 抽音轨，顺手把歌名、作者、
@@ -1624,10 +1625,11 @@ def extract_audio_mp3(path, progress=None, title="", author="", cover="", refere
                             referer or "https://www.douyin.com/")
         except Exception:
             pass            # 标签写不进去不影响听
-    try:
-        os.remove(path)
-    except OSError:
-        pass                # 原文件被占用就先留着，mp3 已经出来了
+    if not keep_source:
+        try:
+            os.remove(path)
+        except OSError:
+            pass            # 原文件被占用就先留着，mp3 已经出来了
     return dst
 
 

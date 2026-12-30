@@ -119,3 +119,25 @@ def aria2c_path():
             if os.path.isfile(p):
                 return p
     return ""
+
+
+def ohg_names():
+    return ("ohg.exe", "ohg") if IS_WIN else ("ohg",)
+
+
+def ohg_path():
+    """找 ohg（红果短剧的匿名 App 线路 CLI）：随包 bin/ → 程序目录 → PATH。
+
+    跟 aria2c 一样不进仓库，打包时由 tools/fetch_ohg.py 现取。
+    找不到就返回空串——红果任务会给出明确的「组件缺失」提示，不假装能下。
+    """
+    for d in (os.path.join(APP_DIR, "bin"), APP_DIR,
+              os.path.join(APP_DIR, "runtime")):
+        for n in ohg_names():
+            p = os.path.join(d, n)
+            if os.path.isfile(p):
+                return p
+    p = shutil.which("ohg")
+    if p:
+        return p
+    return ""

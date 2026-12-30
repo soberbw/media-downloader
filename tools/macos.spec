@@ -9,6 +9,7 @@ from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = os.path.abspath(os.getcwd())
 FFMPEG = os.environ.get("VDL_FFMPEG", "")
+OHG = os.environ.get("VDL_OHG", "")
 VERSION = os.environ.get("VDL_VERSION", "1.24.0")
 ICON = os.path.join(ROOT, "tools", "assets", "icon.icns")
 
@@ -21,14 +22,17 @@ datas = [
 # --app 独立窗口，功能完全一样，只是顶部仍是系统标题栏。别为了「统一外观」
 # 硬塞一个没验证过的 arm64 Electron 进 .app —— 签名和体积都会出问题。
 # 随包带一个静态 ffmpeg：朋友不用装 Homebrew，Suno 转 mp3 / 识曲 / 合并都能用
+# 红果短剧的 ohg CLI 也放 bin/：全部分集 + 1080p 的 App 匿名线路靠它
 binaries = [(FFMPEG, "bin")] if FFMPEG and os.path.isfile(FFMPEG) else []
+if OHG and os.path.isfile(OHG):
+    binaries.append((OHG, "bin"))
 
 local_mods = [
     "server", "core", "paths", "login", "picker", "picker_win",
     "music", "suno", "hls", "recognize", "search", "movies",
     "sources", "aggregate", "intent", "sph", "cn_sites", "updater",
     "engines", "bili_web", "weibo", "books",
-    "netdisk", "suno_aes", "bt", "cms", "creator",
+    "netdisk", "suno_aes", "bt", "cms", "creator", "hongguo",
 ]
 # yt-dlp 的站点解析器是运行时按名字动态导入的，必须整个收进来，
 # 否则打出来的包只能下少数几个站，还不会报错。

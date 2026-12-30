@@ -254,6 +254,12 @@ def _suno(t, out_dir, progress, opt):
     return suno.download(t.url, out_dir, progress, opt["quality"], opt["proxy"])
 
 
+def _hongguo(t, out_dir, progress, opt):
+    """红果短剧：App 匿名线路（bin/ohg）→ 全部分集、最高 1080p。"""
+    import hongguo
+    return hongguo.download(t, out_dir, progress, opt)
+
+
 def _bt(t, out_dir, progress, opt):
     """磁力 / 种子：交给 aria2c（一个任务一个实例，用完就关）。"""
     import bt
@@ -351,6 +357,8 @@ def chain_for(platform):
         return [Engine("music", "音乐源", _music)]
     if platform == "suno":
         return [Engine("suno", "Suno", _suno)]
+    if platform == "hongguo":
+        return [Engine("hongguo", "红果短剧", _hongguo)]
     if platform == "bt":
         # 磁力 / 种子只有一条路：aria2c。没有它就直接说清楚，不假装能下
         return [Engine("bt", "BT / 磁力", _bt)]

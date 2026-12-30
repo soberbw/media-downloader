@@ -36,5 +36,7 @@ const ICONS = {
   "qqmusic": { c: "#31C27C", svg: `<rect x="1.6" y="1.6" width="20.8" height="20.8" rx="6.6"/><rect x="11.3" y="7.4" width="1.5" height="8.2" fill="#fff"/><ellipse cx="9.3" cy="15.9" rx="2.5" ry="2" transform="rotate(-16 9.3 15.9)" fill="#fff"/><path d="M12.8 7.4c1.5.8 2.3 2 2.3 3.5l-1.5-.4c0-1-.3-1.7-.8-2.2z" fill="#fff"/>` },
   // BT / 磁力：马蹄形磁铁，两极为浅色，一眼能认出是「磁力链接」
   "bt": { c: "#B4402F", svg: `<path d="M4.6 15.4V11a7.4 7.4 0 0 1 14.8 0v4.4a4.4 4.4 0 0 1-8.8 0V10a2.2 2.2 0 0 1 4.4 0v5.4a2.2 2.2 0 0 0 4.4 0" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M4.6 15.4h4.4M15 15.4h4.4" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>` },
+  // 红果短剧：红果 + 叶片 + 白色播放三角
+  "hongguo": { c: "#FF3B30", svg: `<circle cx="12" cy="13.8" r="8.2"/><path d="M12 3.4c1.8.2 3.3 1.2 4.3 2.7-1.7.5-3.2.3-4.3-.7-1.1 1-2.6 1.2-4.3.7 1-1.5 2.5-2.5 4.3-2.7Z" fill="#2FB457"/><path d="M10 10v7.6l6-3.8z" fill="#fff"/>` },
   "unknown": { c: "#8A8A8E", svg: `<circle cx="12" cy="12" r="7.6" fill="none" stroke="currentColor" stroke-width="1.7"/><ellipse cx="12" cy="12" rx="3.2" ry="7.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4.4 12h15.2" stroke="currentColor" stroke-width="1.6"/>` },
 };

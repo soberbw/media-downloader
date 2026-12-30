@@ -81,6 +81,10 @@ PLATFORMS = [
     {"id": "suno", "name": "Suno", "level": "full",
      "hosts": ["suno.com", "suno.ai", "studio-api.prod.suno.com",
                "cdn1.suno.ai", "cdn2.suno.ai"]},
+    # —— 短剧：红果短剧走 App 匿名线路（hongguo.py + 随包 bin/ohg），全部分集、最高 1080p ——
+    # novelquickapp.com 是红果 App 的分享短链域名（跟一次 302 才拿到剧集编号）
+    {"id": "hongguo", "name": "红果短剧", "level": "full",
+     "hosts": ["hongguoduanju.com", "novelquickapp.com"]},
     # —— 直链 / HLS：没有固定域名，按后缀和参数判断，走 hls.py ——
     {"id": "direct", "name": "直链 / HLS", "level": "full", "hosts": []},
 ]
@@ -317,6 +321,20 @@ def video_key(url):
         p = _split(url)
         segs = [s for s in p.path.split("/") if s]
         return "generic:%s/%s" % ((p.hostname or "").lower(), "/".join(segs[-2:]))
+    if pid == "hongguo":
+        # 一集一个 key：同一部剧的不同集各算一条，互不顶掉；整剧链接按剧归并
+        try:
+            import hongguo as _hg
+            info = _hg.parse(url) or {}
+        except Exception:
+            info = {}
+        sid = info.get("series_id") or ""
+        if sid and info.get("episode"):
+            return "hongguo:%s:%d" % (sid, int(info["episode"]))
+        if sid and info.get("vid"):
+            return "hongguo:%s:%s" % (sid, str(info["vid"]).lower())
+        if sid:
+            return "hongguo:%s" % sid
     for pat in KEY_PATTERNS.get(pid, []):
         m = re.search(pat, url or "", re.I)
         if m:
@@ -1649,7 +1667,11 @@ def quicktime_compatible(path, info=None):
         return True
     if ext not in _QT_MP4_EXTS:
         return False
-    if not info["vcodec"].startswith(("h264", "avc1")):
+    # H.264 或 8bit 的 HEVC（hvc1 标签，红果短剧的 App 流就是这种）：macOS 11+ 的
+    # QuickTime 都能直接播；10bit / hev1 标签的不算，照旧转码
+    h264 = info["vcodec"].startswith(("h264", "avc1"))
+    hevc_ok = info["vcodec"] in ("hevc", "h265") and "hvc1" in info["vrest"]
+    if not (h264 or hevc_ok):
         return False
     # yuv420p10le / yuv422p（相机原片）都不算，\b 正好把 10bit 排掉
     if not re.search(r"\byuv(?:j)?420p\b", info["vrest"]):

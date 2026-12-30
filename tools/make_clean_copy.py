@@ -33,7 +33,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # downloads 是程序运行时的默认落盘目录（paths.downloads_dir），开发机上攒着
 # 自己下过的歌和素材；跟 cookies 一样属于「我的东西」，不能跟着包发出去
 COPY_SKIP = {"cookies", "下载的文件", "downloads", "__pycache__", "logs",
-             "tests", "Temp"}
+             "tests", "Temp", "hongguo"}
 # 精简版（--slim）不打包内置 Electron 壳，窗口交给系统自带的 Edge / Chrome 独立窗口，
 # 整包能从 ~175MB 降到 ~75MB；功能不变，electron 目录也用不到，一并去掉。
 SLIM_SKIP = {"electron-dist", "electron"}

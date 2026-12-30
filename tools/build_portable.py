@@ -31,7 +31,7 @@ CODE_FILES = [
     "books.py", "sph.py", "music.py", "suno.py", "suno_aes.py", "netdisk.py",
     "hls.py", "login.py", "search.py", "movies.py", "recognize.py",
     "sources.py", "aggregate.py", "intent.py", "paths.py", "updater.py",
-    "bt.py", "cms.py", "creator.py",
+    "bt.py", "cms.py", "creator.py", "hongguo.py",
     "picker.py", "picker_win.py", "version.txt", "README.md", "LICENSE",
     "requirements.txt", "start.bat", "诊断.bat", "启动.command", "package.json",
 ]
@@ -268,6 +268,20 @@ def main():
         print("内置 aria2c ->", os.path.join(bindir, "aria2c.exe"))
     elif IS_WIN and not os.path.isfile(os.path.join(app, "bin", "aria2c.exe")):
         print("!! 没找到 bin\\aria2c.exe，磁力 / BT 种子会不可用（先跑 tools/fetch_aria2.py）")
+
+    # 内置 ohg：红果短剧走匿名 App 线路，全部分集 + 1080p 靠它（先跑 tools/fetch_ohg.py）
+    if IS_WIN:
+        og = os.path.join(BASE, "bin", "ohg.exe")
+        bindir = os.path.join(app, "bin")
+        if os.path.isfile(og):
+            os.makedirs(bindir, exist_ok=True)
+            shutil.copy2(og, os.path.join(bindir, "ohg.exe"))
+            print("内置 ohg ->", os.path.join(bindir, "ohg.exe"))
+            og_lic = os.path.join(BASE, "bin", "ohg.LICENSE.txt")
+            if os.path.isfile(og_lic):
+                shutil.copy2(og_lic, os.path.join(bindir, "ohg.LICENSE.txt"))
+        elif not os.path.isfile(os.path.join(bindir, "ohg.exe")):
+            print("!! 没找到 bin\\ohg.exe，红果短剧会不可用（先跑 tools/fetch_ohg.py）")
 
     # 精简：把运行时里开发期才用得到的大块（playwright / pip / 多余语言包…）清掉
     slim_package(app)

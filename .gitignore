@@ -13,6 +13,8 @@ logs/
 cookies/
 runtime/
 Temp/
+# 红果短剧 CLI 的匿名设备档案（每台机器运行后自动生成）
+hongguo/
 tests/rtest/
 tests/etest/
 
@@ -44,8 +46,10 @@ dist/
 dmgstage/
 *.dmg
 
-# 内置二进制（aria2c / ffmpeg）体积大，要用 tools/fetch_aria2.py 现取，不入库
+# 内置二进制（aria2c / ffmpeg / ohg）体积大，要用 tools/fetch_*.py 现取，不入库
 bin/*.exe
+bin/ohg
+bin/ohg.LICENSE.txt
 
 # 编辑器 / 系统
 .vscode/

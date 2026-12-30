@@ -74,6 +74,7 @@ const HOSTS = [
   [["y.qq.com", "i.y.qq.com", "c.y.qq.com"], "QQ音乐"],
   [["kugou.com", "m.kugou.com"], "酷狗音乐"],
   [["suno.com", "suno.ai"], "Suno"],
+  [["hongguoduanju.com", "novelquickapp.com"], "红果短剧"],
 ];
 const ALL_HOSTS = HOSTS.flatMap((h) => h[0]).sort((a, b) => b.length - a.length);
 
@@ -256,13 +257,23 @@ function renderDetected(urls) {
   box.appendChild(el);
   const home = urls.find(isCreatorHome);
   if (home) {
+    const hg = isHongguoUrl(home);
     const jump = document.createElement("span");
     jump.className = "pill quick";
-    jump.textContent = "展开主页全部作品 →";
-    jump.title = "切到「合集 / 主页」，列出这个号的全部作品供勾选";
+    jump.textContent = hg ? "展开全部剧集 →" : "展开主页全部作品 →";
+    jump.title = hg ? "切到「合集 / 主页」，列出这部剧的全部分集供勾选"
+      : "切到「合集 / 主页」，列出这个号的全部作品供勾选";
     jump.onclick = () => openCreatorHome(home);
     box.appendChild(jump);
   }
+}
+
+function isHongguoUrl(url) {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return h === "hongguoduanju.com" || h.endsWith(".hongguoduanju.com")
+      || h === "novelquickapp.com" || h.endsWith(".novelquickapp.com");
+  } catch (e) { return false; }
 }
 
 function isCreatorHome(url) {
@@ -277,6 +288,10 @@ function isCreatorHome(url) {
   if (h.endsWith("xiaohongshu.com")) return p.includes("/user/profile/");
   if (h.endsWith("youtube.com")) return /^\/(@|channel\/|c\/|playlist)/.test(p);
   if (h.endsWith("weibo.com")) return /^\/u\/\d+/.test(p);
+  if (h.endsWith("hongguoduanju.com")) {
+    return /^\/(?:player|detail)(?:\/|$)/.test(p) || /[?&](?:series_id|video_series_id)=/.test(u.search);
+  }
+  if (h.endsWith("novelquickapp.com")) return true;   // App 分享短链，服务端跟重定向
   return false;
 }
 
@@ -1025,7 +1040,7 @@ const PLAT_LEVEL_TIP = {
   experimental: "能下，个别链接可能失败",
 };
 const PLAT_ORDER = ["douyin", "bilibili", "xiaohongshu", "kuaishou", "weibo",
-  "ixigua", "weixin", "netdisk", "youtube", "twitter", "tiktok", "instagram", "netease", "qqmusic", "suno"];
+  "ixigua", "weixin", "hongguo", "netdisk", "youtube", "twitter", "tiktok", "instagram", "netease", "qqmusic", "suno"];
 
 function renderSupport(list) {
   if (supportRendered) return;
@@ -4534,7 +4549,7 @@ function cHeadHTML() {
       : '<span class="cav"></span>') +
     '<div class="cinfo"><div class="cname">' + esc(c.name || "作品列表") + '</div>' +
     '<div class="csub">' + esc(sub) + '</div></div>' +
-    (c.url ? '<a class="copen" href="' + esc(c.url) + '" target="_blank" rel="noopener">主页 ↗</a>' : '') +
+    (c.url ? '<a class="copen" href="' + esc(c.url) + '" target="_blank" rel="noopener">' + esc(c.link_label || "主页 ↗") + '</a>' : '') +
     '</div>';
 }
 
@@ -4556,7 +4571,8 @@ function cVideoRowHTML(it, i) {
   const cover = it.cover || it.thumb
     ? '<img src="' + esc(creatorImg(it.cover || it.thumb)) + '" alt="" loading="lazy">'
     : "";
-  const meta = [it.author || "", it.date || ""].filter(Boolean).join(" · ");
+  const who = (it.author && cCreator && it.author === cCreator.name) ? "" : it.author;
+  const meta = [who || "", it.date || ""].filter(Boolean).join(" · ");
   return '<div class="msong' + (on ? " on" : "") + '">' +
     '<input type="checkbox" class="mpick" data-i="' + i + '"' + (on ? " checked" : "") +
     ' aria-label="选择这条作品">' +
@@ -4592,7 +4608,7 @@ function renderCreator() {
   const bar = $("#cBar");
   const chips = $("#cChips");
   if (!box) return;
-  if (chips) chips.hidden = cMode !== "videos";
+  if (chips) chips.hidden = cMode !== "videos" || !!(cCreator && cCreator.platform_name === "红果短剧");
 
   if (cMode === "creators") {
     if (bar) bar.hidden = true;
@@ -4614,7 +4630,7 @@ function renderCreator() {
 
   if (bar) bar.hidden = !cItems.length;
   if (!cItems.length) {
-    box.innerHTML = '<div class="mempty">搜一个创作者名字，或贴 B站 / 抖音 / 小红书 / YouTube 的主页、合集链接</div>';
+    box.innerHTML = '<div class="mempty">搜一个创作者名字，或贴 B站 / 抖音 / 小红书 / YouTube / 红果短剧 的链接（主页、合集、剧集）</div>';
     syncCreatorSel();
     return;
   }
@@ -4743,9 +4759,11 @@ async function creatorResolve(q, cursor, append, refresh) {
     cItems = r.items || [];
     cSel = new Set(cItems.map((_, i) => i));   // 默认全选已展开的，可直接下
   }
-  if (hint) hint.textContent = cHasMore
-    ? "默认已全选已展开的作品；可取消勾选，也可继续展开更多 / 按播放量排序"
-    : "";
+  if (hint) {
+    hint.textContent = r.hint || (cHasMore
+      ? "默认已全选已展开的作品；可取消勾选，也可继续展开更多 / 按播放量排序"
+      : "");
+  }
   renderCreator();
 }
 

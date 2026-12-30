@@ -53,6 +53,14 @@ cp "$RAW_FF" "$FFSTAGE"
 chmod +x "$FFSTAGE"
 export VDL_FFMPEG="$FFSTAGE" VDL_VERSION="$VER"
 
+# 红果短剧：App 匿名线路 CLI（全部分集 + 1080p，下载时由它调 ffmpeg 解密）
+echo "==> 取 openhongguo CLI（红果短剧）"
+python3 "$ROOT/tools/fetch_ohg.py" --platform darwin --arch "$ARCH" --force
+OHG="$ROOT/bin/ohg"
+test -x "$OHG" || { echo "ohg 没下载下来，红果短剧会不可用"; exit 1; }
+file "$OHG"
+export VDL_OHG="$OHG"
+
 echo "==> PyInstaller 打包 .app"
 rm -rf "$ROOT/build" "$ROOT/dist" "$ROOT/dmgstage"
 pyinstaller --noconfirm --clean tools/macos.spec
@@ -69,6 +77,10 @@ test -n "$FF_IN_APP" || { echo "ffmpeg 没打进 .app"; exit 1; }
 chmod +x "$FF_IN_APP"
 echo "    随包 ffmpeg: $FF_IN_APP"
 "$FF_IN_APP" -version 2>&1 | head -1
+OHG_IN_APP="$(find "$APP" -name ohg -type f -print -quit)"
+test -n "$OHG_IN_APP" || { echo "ohg 没打进 .app（红果短剧不可用）"; exit 1; }
+chmod +x "$OHG_IN_APP"
+echo "    随包 ohg: $OHG_IN_APP"
 WEB_IN_APP="$(find "$APP" -name index.html -path '*/web/*' -print -quit)"
 test -n "$WEB_IN_APP" || { echo "web 界面没打进 .app"; exit 1; }
 echo "    随包界面: $WEB_IN_APP"
@@ -102,6 +114,9 @@ assert str(d.get('version')) == ver, '版本号对不上，跑的不是这份代
 ff = d.get('ffmpeg') or ''
 print('    运行时找到 ffmpeg:', ff)
 assert os.path.isfile(ff) and os.access(ff, os.X_OK), '运行时找不到可执行的 ffmpeg'
+ohg = d.get('ohg') or ''
+print('    运行时找到 ohg:', ohg)
+assert os.path.isfile(ohg) and os.access(ohg, os.X_OK), '运行时找不到可执行的 ohg（红果短剧）'
 PYEOF
 curl -fsS http://127.0.0.1:8765/ >/tmp/vdl_home.html || { echo "首页没出来"; exit 1; }
 grep -q '音视频下载器' /tmp/vdl_home.html || { echo "首页内容不对"; exit 1; }

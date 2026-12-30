@@ -493,6 +493,12 @@ def is_creator_url(url):
         return bool(re.search(r"^/u/\d+", p))
     if "tiktok.com" in h:
         return bool(re.search(r"^/@[\w.-]+", p))
+    if "hongguoduanju.com" in h:
+        # 短剧的详情页 / 播放页（带不带集数都算）：整部剧的分集列表
+        return bool(re.search(r"^/(?:player|detail)(?:/|$)", p) or "series_id=" in u)
+    if "novelquickapp.com" in h:
+        # 红果 App 的分享短链，服务端跟一次重定向拿到剧集编号
+        return True
     return False
 
 
@@ -545,6 +551,9 @@ def resolve(query, cfg=None, cursor="", limit=30, order="pubdate", keyword="",
             r = _xhs_user(m.group(1), cfg, cursor, limit)
         elif "kuaishou.com" in h and "/profile/" in p:
             raise RuntimeError("快手主页列作品需要登录态，暂时支持贴具体作品链接批量下载")
+        elif "hongguoduanju.com" in h:
+            import hongguo
+            r = hongguo.resolve_series(url, page, limit)
         else:
             r = _ytdlp_flat(url, cfg, page, limit)
     except RuntimeError as e:

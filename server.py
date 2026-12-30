@@ -41,7 +41,7 @@ import login as login_mod  # noqa: E402
 import picker  # noqa: E402
 import updater as updater_mod  # noqa: E402
 
-APP_VERSION = "1.24.34"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
+APP_VERSION = "1.24.35"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
 UPDATE_REPO = "soberbw/media-downloader"
 
 # 识曲上传的上限（base64 长度）。20MB 原文件约 27MB base64，够一段音频了。
@@ -898,6 +898,8 @@ class Handler(BaseHTTPRequestHandler):
                 "ffmpeg": paths_mod.ffmpeg_path(),
                 # 同理：磁力 / BT 靠 aria2c，没找到就得说清楚，不然用户只看到「下不了」
                 "aria2c": paths_mod.aria2c_path(),
+                # 红果短剧的全部分集 / 1080p 靠随包的 ohg（App 匿名线路）
+                "ohg": paths_mod.ohg_path(),
                 # 网盘解析不在 core.PLATFORMS 里（域名由 netdisk.py 单独认），
                 # 但要让用户在首屏「支持」行看到它，别以为这功能不存在
                 "platforms": [{"id": x["id"], "name": x["name"], "level": x["level"]}

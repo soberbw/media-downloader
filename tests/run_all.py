@@ -64,6 +64,7 @@ CORE = [
     "test_properties.py",
     "test_speed.py",
     "test_creator.py",
+    "test_hongguo.py",
     "test_audio_extract.py",
 ]
 

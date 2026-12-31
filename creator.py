@@ -11,8 +11,10 @@ import http.client
 import http.cookiejar
 import json
 import os
+import random
 import re
 import ssl
+import string
 import threading
 import time
 import urllib.error
@@ -290,26 +292,315 @@ def _creator_card_bili(x):
     }
 
 
-def search_creators(q, cfg):
-    """按名字找创作者，目前 B站 用户名搜索最稳；其它平台可贴主页链接。"""
-    q = str(q or "").strip()
-    if not q:
-        return {"ok": False, "error": "先输入创作者名字"}
+def _search_creators_bili(q, cfg):
     data = _bili_api("/x/web-interface/wbi/search/type",
                      {"search_type": "bili_user", "keyword": q, "page": 1},
                      cfg, referer="https://www.bilibili.com/")
     raw = data.get("result") or []
     cards = [_creator_card_bili(x) for x in raw if str(x.get("mid") or "")]
+    return cards, int(data.get("numResults") or len(cards))
+
+
+def _douyin_search_users(q, cfg, limit=10):
+    """抖音网页端按名字搜用户（discover/search）。
+
+    这个接口比主页作品列表校验更严：必须带 webid / msToken 且 a_bogus 要覆盖
+    全部参数，verifyFp/fp 放在 a_bogus 之后。拿不到（没登录 / 风控回了空列表）
+    时静默返回空，前端会提示贴主页链接，不影响 B站 / YouTube 的结果。
+    """
+    pairs, raw_cookie, logged = _douyin_cookie(cfg or {})
+    if not logged:
+        return []
+    try:
+        import douyin_sign
+        sig = douyin_sign.generate_abogus
+    except Exception:
+        return []
+    uifid = pairs.get("UIFID") or pairs.get("UIFID_TEMP") or ""
+    fp = pairs.get("s_v_web_id") or ""
+    base = "ABCDEFGHIGKLMNOPQRSTUVWXYZabcdefghigklmnopqrstuvwxyz0123456789="
+    webid = "".join(random.choice(string.digits) for _ in range(19))
+    mstoken = "".join(random.choice(base) for _ in range(107))
+    params = [
+        ("device_platform", "webapp"), ("aid", "6383"),
+        ("channel", "channel_pc_web"), ("search_channel", "aweme_user_web"),
+        ("keyword", q), ("search_source", "normal_search"),
+        ("query_correct_type", "1"), ("is_filter_search", "0"),
+        ("from_group_id", ""), ("disable_rs", "0"), ("offset", "0"),
+        ("count", str(limit)), ("need_filter_settings", "1"),
+        ("list_type", "single"),
+        ("pc_search_top_1_params", '{"enable_ai_search_top_1":1}'),
+        ("update_version_code", "170400"), ("pc_client_type", "1"),
+        ("pc_libra_divert", "Windows"), ("support_h265", "1"),
+        ("support_dash", "0"), ("cpu_core_num", "8"),
+        ("version_code", "170400"), ("version_name", "17.4.0"),
+        ("cookie_enabled", "true"), ("screen_width", "1920"),
+        ("screen_height", "1080"), ("browser_language", "zh-CN"),
+        ("browser_platform", "Win32"), ("browser_name", "Chrome"),
+        ("browser_version", "130.0.0.0"), ("browser_online", "true"),
+        ("engine_name", "Blink"), ("engine_version", "130.0.0.0"),
+        ("os_name", "Windows"), ("os_version", "10"),
+        ("device_memory", "8"), ("platform", "PC"), ("downlink", "10"),
+        ("effective_type", "4g"), ("round_trip_time", "50"),
+        ("webid", webid),
+    ]
+    if uifid:
+        params.append(("uifid", uifid))
+    params.append(("msToken", mstoken))
+    api = "https://www.douyin.com/aweme/v1/web/discover/search/"
+    sign_url = api + "?" + urllib.parse.urlencode(params)
+    try:
+        a_bogus = sig(sign_url, user_agent=UA_DY)
+    except Exception:
+        return []
+    url = sign_url + "&a_bogus=" + urllib.parse.quote(a_bogus, safe="")
+    if fp:
+        url += ("&verifyFp=" + urllib.parse.quote(fp, safe="")
+                + "&fp=" + urllib.parse.quote(fp, safe=""))
+    headers = {
+        "User-Agent": UA_DY,
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Referer": "https://www.douyin.com/search/%s?type=user" % urllib.parse.quote(q),
+        "Origin": "https://www.douyin.com",
+        "Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Dest": "empty", "Cookie": raw_cookie, "x-tt-argus": "1",
+    }
+    if uifid:
+        headers["uifid"] = uifid
+    try:
+        proxy = str((cfg or {}).get("proxy") or "").strip()
+        status, raw = _https_get_raw(url, headers, proxy, timeout=12)
+        if status != 200:
+            return []
+        d = json.loads(raw.decode("utf-8", "ignore"))
+    except Exception:
+        return []
+    cards = []
+    for it in (d.get("user_list") or []):
+        if not isinstance(it, dict):
+            continue
+        u = it.get("user_info") if isinstance(it.get("user_info"), dict) else it
+        sec = str(u.get("sec_uid") or "")
+        if not sec.startswith("MS4wLjAB"):
+            continue
+        avatar = ""
+        for key in ("avatar_300x300", "avatar_168x168", "avatar_medium",
+                    "avatar_thumb", "avatar_larger"):
+            try:
+                lst = (u.get(key) or {}).get("url_list") or []
+                if lst and lst[0]:
+                    avatar = lst[0]
+                    break
+            except Exception:
+                continue
+        name = str(u.get("nickname") or "").strip() or "抖音创作者"
+        cards.append({
+            "id": "douyin:" + sec,
+            "platform": "douyin",
+            "platform_name": "抖音",
+            "name": name,
+            "url": "https://www.douyin.com/user/" + sec,
+            "avatar": _https(avatar),
+            "fans": _fans(u.get("follower_count") or u.get("fans_count")),
+            "desc": str(u.get("signature") or "")[:90],
+            "verified": bool(it.get("is_verified") or u.get("verification_type")),
+        })
+        if len(cards) >= 10:
+            break
+    return cards
+
+
+_yt_net = {"at": 0.0, "ok": False}
+
+
+def _yt_search_ready(cfg):
+    """YouTube 按名字搜频道：能走代理 / 直连能到境外再试，别让国内用户干等超时。"""
+    proxy = core.resolve_proxy("youtube", (cfg or {}).get("proxy"))
+    if proxy:
+        return proxy, True
+    now = time.time()
+    with _cache_lock:
+        if now - _yt_net["at"] < 300:
+            return "", _yt_net["ok"]
+    try:
+        ok = bool(core.reach_overseas(0.8))
+    except Exception:
+        ok = False
+    with _cache_lock:
+        _yt_net.update(at=now, ok=ok)
+    return "", ok
+
+
+def _parse_count(s):
+    s = str(s or "").replace(",", "").strip()
+    m = re.search(r"([\d.]+)\s*([万亿]|[kKmM])?", s)
+    if not m:
+        return 0
+    try:
+        v = float(m.group(1))
+    except ValueError:
+        return 0
+    mult = {"万": 10000, "亿": 100000000, "k": 1000, "K": 1000,
+            "m": 1000000, "M": 1000000}.get(m.group(2) or "", 1)
+    return int(v * mult)
+
+
+def _youtube_search_channels(q, cfg, limit=8):
+    proxy, ok = _yt_search_ready(cfg)
+    if not ok:
+        return []
+    url = ("https://www.youtube.com/results?search_query="
+           + urllib.parse.quote_plus(q) + "&sp=EgIQAg%253D%253D&hl=zh-CN")
+    headers = {
+        "User-Agent": UA,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    }
+    try:
+        status, raw = _https_get_raw(url, headers, proxy, timeout=10)
+        if status != 200:
+            return []
+        page = raw.decode("utf-8", "ignore")
+        m = (re.search(r"var ytInitialData\s*=\s*(\{.*?\})\s*;\s*</script>", page, re.S)
+             or re.search(r'ytInitialData"\]\s*=\s*(\{.*?\});', page, re.S))
+        if not m:
+            return []
+        data = json.loads(m.group(1))
+    except Exception:
+        return []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if isinstance(node.get("channelRenderer"), dict):
+                yield node["channelRenderer"]
+                return
+            for v in node.values():
+                yield from walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                yield from walk(v)
+
+    cards, seen = [], set()
+    for cr in walk(data):
+        cid = str(cr.get("channelId") or "")
+        if not cid or cid in seen:
+            continue
+        title = cr.get("title") or {}
+        name = str(title.get("simpleText") or "")
+        if not name:
+            runs = title.get("runs") or []
+            name = str(runs[0].get("text") or "") if runs else ""
+        if not name:
+            continue
+        seen.add(cid)
+        avatar = ""
+        try:
+            avatar = (cr.get("thumbnail") or {}).get("thumbnails", [])[-1].get("url") or ""
+        except Exception:
+            avatar = ""
+        if avatar.startswith("//"):
+            avatar = "https:" + avatar
+        subs, desc = 0, ""
+        # 搜索结果里 subscriberCountText 有时放的是 @handle，真正的订阅数在
+        # videoCountText（“102万位订阅者”）；两个都看一眼，别把 handle 当人数。
+        handle = cr.get("subscriberCountText") or {}
+        handle = str(handle.get("simpleText") or "")
+        if not handle:
+            handle = "".join(str(r.get("text") or "") for r in (handle.get("runs") or []))
+        for key in ("videoCountText", "subscriberCountText"):
+            t = cr.get(key) or {}
+            s = str(t.get("simpleText") or "")
+            if not s:
+                s = "".join(str(r.get("text") or "") for r in (t.get("runs") or []))
+            if not s:
+                continue
+            if ("订阅" in s or "subscriber" in s.lower()) and not subs:
+                subs = _parse_count(s)
+            elif not desc and not s.startswith("@"):
+                desc = s
+        ds = cr.get("descriptionSnippet") or {}
+        if ds:
+            desc = "".join(str(r.get("text") or "") for r in (ds.get("runs") or []))
+        if handle.startswith("@"):
+            desc = handle + ((" · " + desc) if desc else "")
+        verified = False
+        for b in (cr.get("ownerBadges") or []):
+            try:
+                if (b.get("metadataBadgeRenderer") or {}).get("style") == "BADGE_STYLE_TYPE_VERIFIED":
+                    verified = True
+                    break
+            except Exception:
+                continue
+        cards.append({
+            "id": "youtube:" + cid,
+            "platform": "youtube",
+            "platform_name": "YouTube",
+            "name": name,
+            "url": "https://www.youtube.com/channel/" + cid,
+            "avatar": _https(avatar),
+            "fans": subs,
+            "desc": desc[:90],
+            "verified": verified,
+        })
+        if len(cards) >= limit:
+            break
+    return cards
+
+
+def search_creators(q, cfg):
+    """按名字找创作者：返回各平台的主页卡片，点进主页列全部作品。
+
+    B站按名字搜最稳；YouTube 在能连上时也搜频道；抖音走带签名 + msToken 的
+    web 用户搜索（被风控 / 没登录时静默跳过）。小红书 / 快手 等暂时只能贴主页链接。
+    """
+    q = str(q or "").strip()
+    if not q:
+        return {"ok": False, "error": "先输入创作者名字"}
+    cards, errs, bili_total = [], [], 0
+    try:
+        bc, bili_total = _search_creators_bili(q, cfg)
+        cards.extend(bc)
+    except Exception as e:
+        errs.append(str(e))
+    try:
+        cards.extend(_douyin_search_users(q, cfg))
+    except Exception:
+        pass
+    try:
+        cards.extend(_youtube_search_channels(q, cfg))
+    except Exception:
+        pass
+    seen, uniq = set(), []
+    for c in cards:
+        cid = c.get("id") or ""
+        if cid and cid in seen:
+            continue
+        if cid:
+            seen.add(cid)
+        uniq.append(c)
+    rank = {"bilibili": 0, "douyin": 1, "youtube": 2}
     # 完全同名且粉丝多的排最前（影视飓风这种大号一眼就能认出来）
-    cards.sort(key=lambda c: (c["name"].lower() == q.lower(), c["fans"]), reverse=True)
+    uniq.sort(key=lambda c: (c["name"].lower() == q.lower(),
+                             c.get("fans") or 0,
+                             -rank.get(c.get("platform"), 9)), reverse=True)
+    if not uniq:
+        msg = errs[0] if errs else ""
+        if not msg:
+            msg = "没搜到这个创作者"
+        msg += "。抖音 / 小红书 / 快手 可以贴 TA 的主页链接或整段分享文案，粘上就直接列出作品"
+        return {
+            "ok": False, "mode": "creators", "q": q, "creators": [],
+            "total": 0, "error": msg,
+        }
     return {
-        "ok": bool(cards),
+        "ok": True,
         "mode": "creators",
         "q": q,
-        "creators": cards[:20],
-        "total": int(data.get("numResults") or len(cards)),
-        "hint": "按名字搜索目前走 B站；抖音 / 小红书 / YouTube 请直接贴主页链接",
-        "error": "" if cards else "没搜到这个创作者，试试直接贴主页链接",
+        "creators": uniq[:20],
+        "total": max(bili_total, len(uniq)),
+        "hint": "点账号卡片进入主页，可勾选或一键下载 TA 的全部作品；抖音 / 小红书 / 快手 也能直接贴主页链接",
+        "error": "",
     }
 
 
@@ -503,17 +794,16 @@ XHS_HINT = ("小红书主页接口需要登录签名：先在「账号」面板�
             "也可以把笔记链接批量粘到「链接下载」页")
 
 # 抖音 web 端「主页作品列表」接口：旧版 iesdouyin v2 接口已经返回 shark_fail，
-# 新版要带 a_bogus 签名 + uifid / verifyFp / fp 参数 + 登录态 Cookie 才能过网关。
+# 新版要带 a_bogus 签名 + 登录态 Cookie 才能过网关。
+# 参数保持最小集：实测多带 publish_video_strategy_type=2 会被静默截断成只回 10 条、
+# has_more 变 0（翻不了页）；精简后能正常拿到整页 18 条并继续翻页。
 _DY_API = "https://www.douyin.com/aweme/v1/web/aweme/post/"
 _DY_PARAMS = (
     ("device_platform", "webapp"), ("aid", "6383"), ("channel", "channel_pc_web"),
-    ("pc_client_type", "1"), ("version_code", "190500"), ("version_name", "19.5.0"),
-    ("cookie_enabled", "true"), ("browser_language", "zh-CN"),
-    ("browser_platform", "Win32"), ("browser_name", "Edge"),
-    ("browser_online", "true"), ("engine_name", "Blink"),
-    ("os_name", "Windows"), ("os_version", "10"), ("platform", "PC"),
-    ("screen_width", "1920"), ("screen_height", "1080"),
 )
+_DY_RISK_HINT = ("抖音主页没列出来：登录态可能失效或被风控拦了。先到「设置 → 账号」"
+                 "刷新一下抖音 Cookie，等几秒再点「查找」重试；"
+                 "也可以把主页里批量复制的作品链接直接粘到「链接下载」页")
 
 
 def _is_douyin_host(h):
@@ -554,7 +844,10 @@ def _douyin_cookie(cfg):
             except Exception:
                 pass
     logged = any(pairs.get(k) for k in ("sessionid", "sessionid_ss", "sid_tt"))
-    return pairs, "; ".join(parts), bool(pairs) and logged
+    # 扩展同步过来时同一个名字可能挂在 .douyin.com / www.douyin.com 两个域下；
+    # 请求头里去过重，保证和上面 pairs 里 used 的值一致，别把旧值先发出去。
+    raw_cookie = "; ".join("%s=%s" % (k, v) for k, v in pairs.items())
+    return pairs, raw_cookie, bool(pairs) and logged
 
 
 def _https_get_raw(url, headers, proxy="", timeout=15):
@@ -610,51 +903,60 @@ def _douyin_user(sec_uid, cfg, cursor="0", limit=18):
         count = 18
     uifid = pairs.get("UIFID") or pairs.get("UIFID_TEMP") or ""
     fp = pairs.get("s_v_web_id") or ""
-    params = list(_DY_PARAMS) + [
-        ("sec_user_id", sec_uid), ("max_cursor", str(cursor or "0")), ("count", str(count)),
-        ("locate_query", "false"), ("show_live_replay_strategy", "1"),
-        ("need_time_list", "1"), ("time_list_query", "0"), ("whale_cut_token", ""),
-        ("cut_version", "1"), ("publish_video_strategy_type", "2"),
+    proxy = str((cfg or {}).get("proxy") or "").strip()
+    base = list(_DY_PARAMS) + [
+        ("sec_user_id", sec_uid), ("max_cursor", str(cursor or "0")),
+        ("count", str(count)),
     ]
     if uifid:
-        params.append(("uifid", uifid))
+        base.append(("uifid", uifid))
+    # 签名在追加 verifyFp/fp 之前算；fp 只放 a_bogus 之后，不参与签名
+    sign_url = _DY_API + "?" + urllib.parse.urlencode(base)
     if fp:
-        params.append(("verifyFp", fp))
-        params.append(("fp", fp))
-    qs = urllib.parse.urlencode(params)
-    sign_url = _DY_API + "?" + qs
-    try:
-        a_bogus = sig(sign_url, user_agent=UA_DY)
-    except Exception:
-        a_bogus = ""
-    url = sign_url + (("&a_bogus=" + urllib.parse.quote(a_bogus, safe="")) if a_bogus else "")
-    headers = {
-        "User-Agent": UA_DY,
-        "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-        "Referer": "https://www.douyin.com/user/%s?" % sec_uid,
-        "Origin": "https://www.douyin.com",
-        "Sec-Fetch-Site": "same-site",
-        "Sec-Fetch-Mode": "cors",
-        "Sec-Fetch-Dest": "empty",
-        "Cookie": raw_cookie,
-        "x-tt-argus": "1",
-    }
-    if uifid:
-        headers["uifid"] = uifid
-    proxy = str((cfg or {}).get("proxy") or "").strip()
-    try:
-        status, raw = _https_get_raw(url, headers, proxy)
-    except Exception:
-        raise RuntimeError(DOUYIN_HINT)
-    if status != 200:
-        raise RuntimeError(DOUYIN_HINT)
-    try:
-        d = json.loads(raw.decode("utf-8", "ignore"))
-    except Exception:
-        raise RuntimeError(DOUYIN_HINT)
+        tail = ("&verifyFp=" + urllib.parse.quote(fp, safe="")
+                + "&fp=" + urllib.parse.quote(fp, safe=""))
+    else:
+        tail = ""
+    d, status = None, 0
+    for attempt in range(2):
+        try:
+            a_bogus = sig(sign_url, user_agent=UA_DY)
+        except Exception:
+            a_bogus = ""
+        url = sign_url + (("&a_bogus=" + urllib.parse.quote(a_bogus, safe="")) if a_bogus else "") + tail
+        headers = {
+            "User-Agent": UA_DY,
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+            "Referer": "https://www.douyin.com/user/%s?" % sec_uid,
+            "Origin": "https://www.douyin.com",
+            "Sec-Fetch-Site": "same-site",
+            "Sec-Fetch-Mode": "cors",
+            "Sec-Fetch-Dest": "empty",
+            "Cookie": raw_cookie,
+            "x-tt-argus": "1",
+        }
+        if uifid:
+            headers["uifid"] = uifid
+        status = 0
+        try:
+            status, raw = _https_get_raw(url, headers, proxy)
+        except Exception:
+            raw = b""
+        d = None
+        if status == 200:
+            try:
+                d = json.loads(raw.decode("utf-8", "ignore"))
+            except Exception:
+                d = None
+        if (isinstance(d, dict)
+                and (d.get("aweme_list") or d.get("status_code") in (0, None))):
+            break
+        d = None
+        if attempt == 0:
+            time.sleep(0.5)         # 风控 / 抖动：换一个 a_bogus 时间戳重试一次
     if not isinstance(d, dict):
-        raise RuntimeError(DOUYIN_HINT)
+        raise RuntimeError(_DY_RISK_HINT if status in (401, 403) else DOUYIN_HINT)
     awemes = d.get("aweme_list") or []
     if not awemes and d.get("status_code") not in (0, None):
         raise RuntimeError(DOUYIN_HINT)

@@ -200,8 +200,11 @@ def test_bili_risk_retry():
 
 
 def test_search_creators_sort_and_route():
-    orig = creator._bili_api
+    orig = (creator._bili_api, creator._douyin_search_users,
+            creator._youtube_search_channels)
     try:
+        creator._douyin_search_users = lambda q, cfg, limit=10: []
+        creator._youtube_search_channels = lambda q, cfg, limit=8: []
         creator._bili_api = lambda path, params, cfg, **kw: {
             "numResults": 3,
             "result": [
@@ -218,8 +221,108 @@ def test_search_creators_sort_and_route():
         assert r["creators"][0]["fans"] == 19397460
         assert r["creators"][0]["avatar"].startswith("https://")
         assert r["creators"][0]["desc"] == "知名UP主"
+        assert "进入主页" in r["hint"] and "全部作品" in r["hint"]
     finally:
-        creator._bili_api = orig
+        (creator._bili_api, creator._douyin_search_users,
+         creator._youtube_search_channels) = orig
+
+
+def test_search_creators_multi_platform():
+    """按名字搜创作者：B站 / 抖音 / YouTube 的主页卡片都收进来，点进去都能列作品。"""
+    import json as _json
+    orig = (creator._bili_api, creator._douyin_cookie, creator._https_get_raw,
+            creator._yt_search_ready)
+    calls = []
+
+    def fake_get(url, headers, proxy="", timeout=15):
+        calls.append(url)
+        if "discover/search" in url:
+            return 200, _json.dumps({"status_code": 0, "user_list": [
+                {"user_info": {"sec_uid": "MS4wLjABAAAAdy000000000000000000000000000000000",
+                               "nickname": "抖音号同名", "follower_count": 5000,
+                               "signature": "抖音签名",
+                               "avatar_thumb": {"url_list": ["https://p3/av.jpg"]}}},
+            ]}).encode("utf-8")
+        return 200, ("<script>var ytInitialData = " + _json.dumps({"x": [
+            {"channelRenderer": {
+                "channelId": "UCtest123", "title": {"simpleText": "油管频道"},
+                "thumbnail": {"thumbnails": [{"url": "//yt/av.jpg"}]},
+                "subscriberCountText": {"simpleText": "@handle"},
+                "videoCountText": {"simpleText": "102万位订阅者"},
+                "descriptionSnippet": {"runs": [{"text": "无限进步"}]},
+            }}]}) + ";</script>").encode("utf-8")
+
+    try:
+        creator._bili_api = lambda path, params, cfg, **kw: {
+            "numResults": 1, "result": [{"mid": 2, "uname": "B站号", "fans": 10}]}
+        creator._douyin_cookie = lambda cfg: ({"sessionid": "s"}, "sessionid=s", True)
+        creator._yt_search_ready = lambda cfg: ("", True)
+        creator._https_get_raw = fake_get
+        r = creator.resolve("测试创作者", {})
+        assert r["ok"] and r["mode"] == "creators", r
+        ids = [c["id"] for c in r["creators"]]
+        assert "douyin:MS4wLjABAAAAdy000000000000000000000000000000000" in ids, ids
+        assert "youtube:UCtest123" in ids, ids
+        dy = next(c for c in r["creators"] if c["platform"] == "douyin")
+        assert dy["url"].startswith("https://www.douyin.com/user/MS4wLjAB")
+        assert dy["fans"] == 5000 and dy["desc"] == "抖音签名"
+        assert dy["avatar"] == "https://p3/av.jpg"
+        yt = next(c for c in r["creators"] if c["platform"] == "youtube")
+        assert yt["url"] == "https://www.youtube.com/channel/UCtest123"
+        assert yt["avatar"] == "https://yt/av.jpg"
+        assert yt["fans"] == 1020000, yt["fans"]
+        assert "全部作品" in r["hint"]
+        # 搜不到时给能照做的提示，而不是干巴巴「没搜到」
+        creator._bili_api = lambda *a, **kw: {"numResults": 0, "result": []}
+        creator._douyin_cookie = lambda cfg: ({}, "", False)
+        creator._yt_search_ready = lambda cfg: ("", False)
+        r2 = creator.resolve("查无此人xyz", {})
+        assert not r2["ok"] and "主页链接" in r2["error"]
+    finally:
+        (creator._bili_api, creator._douyin_cookie, creator._https_get_raw,
+         creator._yt_search_ready) = orig
+
+
+def test_douyin_user_minimal_params_and_pagination():
+    """主页列作品：不能带 publish_video_strategy_type（会静默截断成 10 条），
+    且第二页要带上 max_cursor。"""
+    import json as _json
+    orig = (creator._douyin_cookie, creator._https_get_raw)
+    seen = []
+    samples = {
+        "0": {"status_code": 0, "has_more": 1, "max_cursor": 1690450801000, "aweme_list": [
+            {"aweme_id": "7001", "desc": "一", "create_time": 1690000000,
+             "author": {"nickname": "作者"}, "video": {"duration": 1000}}]},
+        "1690450801000": {"status_code": 0, "has_more": 0, "max_cursor": 1659614044000,
+                          "aweme_list": [
+            {"aweme_id": "7002", "desc": "二", "create_time": 1680000000,
+             "author": {"nickname": "作者"}, "video": {"duration": 2000}}]},
+    }
+
+    def fake_get(url, headers, proxy="", timeout=15):
+        seen.append(url)
+        cur = "0" if "max_cursor=0" in url else "1690450801000"
+        return 200, _json.dumps(samples[cur]).encode("utf-8")
+
+    try:
+        creator._douyin_cookie = lambda cfg: (
+            {"sessionid": "s", "UIFID": "u", "s_v_web_id": "verify_x"}, "sessionid=s", True)
+        creator._https_get_raw = fake_get
+        creator.clear_cache()
+        r = creator._douyin_user("MS4wLjABAAAAaCcBHb3Rhc4zxF8YkBOfHfLh6k-IWEK2l3Ne9xOXPnQ", {})
+        assert r["ok"] and len(r["items"]) == 1
+        assert r["has_more"] and r["next"] == "1690450801000"
+        assert "publish_video_strategy_type" not in seen[0]
+        assert "sec_user_id=MS4wLjAB" in seen[0] and "count=18" in seen[0]
+        assert "a_bogus=" in seen[0] and seen[0].index("a_bogus=") < seen[0].index("verifyFp=")
+        r2 = creator._douyin_user("MS4wLjABAAAAaCcBHb3Rhc4zxF8YkBOfHfLh6k-IWEK2l3Ne9xOXPnQ",
+                                  {}, cursor=r["next"], limit=30)
+        assert r2["ok"] and len(r2["items"]) == 1 and not r2["has_more"]
+        assert "max_cursor=1690450801000" in seen[1]
+        assert "publish_video_strategy_type" not in seen[1]
+    finally:
+        creator._douyin_cookie, creator._https_get_raw = orig
+        creator.clear_cache()
 
 
 def test_douyin_antibot_hint():
@@ -312,6 +415,8 @@ def test_douyin_share_text_and_short_link():
         # 签名请求：带 a_bogus + uifid/verifyFp/fp + 原样大小写的头
         assert "a_bogus=" in seen["url"] and "uifid=uf1" in seen["url"]
         assert "verifyFp=verify_x" in seen["url"] and "sec_user_id=MS4wLjAB" in seen["url"]
+        assert seen["url"].index("a_bogus=") < seen["url"].index("verifyFp=")
+        assert "publish_video_strategy_type" not in seen["url"]
         assert seen["headers"].get("uifid") == "uf1"
         assert seen["headers"].get("x-tt-argus") == "1"
         assert "Cookie" in seen["headers"] and "sessionid=s" in seen["headers"]["Cookie"]

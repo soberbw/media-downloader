@@ -4685,20 +4685,22 @@ function cHeadHTML() {
       : '<span class="cav"></span>') +
     '<div class="cinfo"><div class="cname">' + esc(c.name || "作品列表") + '</div>' +
     '<div class="csub">' + esc(sub) + '</div></div>' +
+    '<div class="cacts">' +
+    '<button type="button" class="call" id="cDlAll" title="自动展开剩余页面，并把 TA 的全部作品加入下载">下载全部作品</button>' +
     (c.url ? '<a class="copen" href="' + esc(c.url) + '" target="_blank" rel="noopener">' + esc(c.link_label || "主页 ↗") + '</a>' : '') +
-    '</div>';
+    '</div></div>';
 }
 
 function cCreatorRowHTML(c, i) {
   const sub = [c.platform_name || "", c.fans ? fmtFans(c.fans) + " 粉丝" : "",
                c.desc || ""].filter(Boolean).join(" · ");
-  return '<div class="ccard">' +
+  return '<div class="ccard" data-i="' + i + '" title="进入主页，查看并下载全部作品">' +
     (c.avatar
       ? '<img class="cav" src="' + esc(creatorImg(c.avatar)) + '" alt="">'
       : '<span class="cav"></span>') +
     '<div class="cinfo"><div class="cname">' + esc(c.name || "") + '</div>' +
     '<div class="csub">' + esc(sub) + '</div></div>' +
-    '<button type="button" class="cgo" data-i="' + i + '">查看作品</button>' +
+    '<button type="button" class="cgo">进入主页</button>' +
     '</div>';
 }
 
@@ -4749,9 +4751,10 @@ function renderCreator() {
   if (cMode === "creators") {
     if (bar) bar.hidden = true;
     box.innerHTML = cCreators.map(cCreatorRowHTML).join("");
-    box.querySelectorAll(".cgo").forEach((b) => {
-      b.onclick = () => {
-        const c = cCreators[+b.dataset.i];
+    // 整张卡片都能点：点进去就是 TA 的主页（头像、作品列表、一键下载全部）
+    box.querySelectorAll(".ccard").forEach((el) => {
+      el.onclick = () => {
+        const c = cCreators[+el.dataset.i];
         if (!c) return;
         $("#cQuery").value = c.url;
         cKeyword = "";
@@ -4766,7 +4769,7 @@ function renderCreator() {
 
   if (bar) bar.hidden = !cItems.length;
   if (!cItems.length) {
-    box.innerHTML = '<div class="mempty">搜一个创作者名字，或贴 B站 / 抖音 / 小红书 / YouTube / 红果短剧 的链接（主页、合集、剧集）</div>';
+    box.innerHTML = '<div class="mempty">搜创作者名字（B站 / 抖音 / YouTube），或贴 B站 / 抖音 / 小红书 / YouTube / 红果短剧 的主页链接（整段分享文案也行）</div>';
     syncCreatorSel();
     return;
   }
@@ -4793,44 +4796,105 @@ function renderCreator() {
   if (mb) mb.onclick = () => creatorResolve(cQueryText, cCursor, true, false);
   const ma = $("#cMoreAll");
   if (ma) ma.onclick = () => creatorExpandAll(ma);
+  const da = $("#cDlAll");
+  if (da) da.onclick = () => creatorDownloadAll(da);
   syncCreatorSel();
+}
+
+/* 把剩余页全部拉完（不直接动界面），返回 {ok, error}。调用方负责 ++cSeq 和渲染。 */
+async function creatorExpandRemaining(onTick) {
+  let guard = 0;
+  while (cHasMore && cCursor && guard++ < 200 && cItems.length < 3000) {
+    if (onTick) onTick(cItems.length);
+    // 页大小必须和首次展开一致，否则 B站 按页码翻会漏掉中间的作品
+    const r = await post("/api/creator/resolve", {
+      q: cQueryText, cursor: cCursor, limit: 30, order: cOrder,
+      keyword: cKeyword, refresh: false,
+    });
+    if (!r.ok) return { ok: false, error: r.error || "展开中断" };
+    const known = new Set(cItems.map((x) => x.url));
+    let added = 0;
+    for (const it of (r.items || [])) {
+      if (known.has(it.url)) continue;
+      known.add(it.url);
+      cItems.push(it);
+      cSel.add(cItems.length - 1);
+      added++;
+    }
+    const nextCur = r.next || "";
+    cTotal = r.total || cTotal;
+    if (!added || !nextCur) {          // 别在一页空结果上死循环
+      cHasMore = false;
+      cCursor = "";
+      break;
+    }
+    cCursor = nextCur;
+    cHasMore = !!r.has_more;
+  }
+  return { ok: true };
 }
 
 /* 一次把剩余页全部拉完（默认全选），点一下就能下整个号的视频 */
 async function creatorExpandAll(btn) {
+  if (cLoading) return;
   const seq = ++cSeq;
   cLoading = true;
-  btn.disabled = true;
-  const old = btn.textContent;
-  let guard = 0;
+  if (btn) { btn.disabled = true; btn.textContent = "正在展开…"; }
   try {
-    while (cHasMore && cCursor && guard++ < 40 && cItems.length < 1000) {
-      btn.textContent = "正在展开 " + cItems.length + "…";
-      // 页大小必须和首次展开一致，否则 B站 按页码翻会漏掉中间的作品
-      const r = await post("/api/creator/resolve", {
-        q: cQueryText, cursor: cCursor, limit: 30, order: cOrder,
-        keyword: cKeyword, refresh: false,
-      });
-      if (seq !== cSeq) { cLoading = false; return; }
-      if (!r.ok) { toast(r.error || "展开中断"); break; }
-      const known = new Set(cItems.map((x) => x.url));
-      for (const it of (r.items || [])) {
-        if (known.has(it.url)) continue;
-        known.add(it.url);
-        cItems.push(it);
-        cSel.add(cItems.length - 1);
-      }
-      cCursor = r.next || "";
-      cHasMore = !!r.has_more;
-      cTotal = r.total || cTotal;
-    }
+    const res = await creatorExpandRemaining((n) => {
+      if (btn) btn.textContent = "正在展开 " + n + "…";
+    });
+    if (seq !== cSeq) return;
+    cLoading = false;
+    renderCreator();
+    if (!res.ok) { toast(res.error || "展开中断"); return; }
+    toast(`已展开 ${cItems.length} 条` + (cHasMore ? "（到上限，可继续点展开）" : "，全部已选中"));
   } catch (e) {
+    if (seq !== cSeq) return;
+    cLoading = false;
+    renderCreator();
     toast("展开失败：" + (e.message || ""));
   }
-  if (seq !== cSeq) { cLoading = false; return; }
-  cLoading = false;
-  renderCreator();
-  toast(`已展开 ${cItems.length} 条` + (cHasMore ? "（到上限，可继续点展开）" : "，全部已选中"));
+}
+
+/* 主页上的「下载全部作品」：先把没展开的页自动翻完，再整号加入下载队列 */
+async function creatorDownloadAll(btn) {
+  if (cLoading) return;
+  if (!cItems.length) return;
+  const seq = ++cSeq;
+  cLoading = true;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = cHasMore ? "正在获取全部作品…" : "正在加入…";
+  }
+  try {
+    if (cHasMore) {
+      const res = await creatorExpandRemaining((n) => {
+        if (btn) btn.textContent = "正在获取全部作品 " + n + "…";
+      });
+      if (seq !== cSeq) return;
+      if (!res.ok) {
+        cLoading = false;
+        renderCreator();
+        toast(res.error || "获取全部作品失败，可以先下载已展开的部分");
+        return;
+      }
+    }
+    cLoading = false;
+    if (!cItems.length) { renderCreator(); toast("这个主页没有可取的作品"); return; }
+    cSel = new Set(cItems.map((_, i) => i));
+    renderCreator();
+    const dl = $("#cDlAll");
+    if (dl) dl.disabled = true;
+    const nb = $("#cBatch");
+    if (nb) await creatorDownload(nb);
+    if (dl) dl.disabled = false;
+  } catch (e) {
+    if (seq !== cSeq) return;
+    cLoading = false;
+    renderCreator();
+    toast("加入失败：" + (e.message || ""));
+  }
 }
 
 async function creatorResolve(q, cursor, append, refresh, nameHint) {

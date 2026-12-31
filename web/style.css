@@ -3046,6 +3046,26 @@ body.playing #tasks { padding-bottom: 54px; }
   color: var(--hint);
   margin-top: 2px;
 }
+.chead .cacts {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chead .call {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--on-ink);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chead .call:hover { opacity: .88; }
+.chead .call:disabled { opacity: .55; cursor: default; }
 .chead .copen {
   flex: 0 0 auto;
   font-size: 12px;
@@ -3062,6 +3082,7 @@ body.playing #tasks { padding-bottom: 54px; }
   gap: 11px;
   padding: 10px;
   border-radius: 10px;
+  cursor: pointer;
 }
 .ccard:hover { background: var(--line-soft); }
 .ccard .cav {

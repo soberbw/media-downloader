@@ -3022,6 +3022,34 @@ body.playing #tasks { padding-bottom: 54px; }
 }
 
 /* ---------- 合集 / 主页 ---------- */
+/* 类型标签 + 排序/筛选同一行，高度固定，切换类型不跳 */
+.ctoolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 10px;
+  min-height: 27px;
+}
+.ctoolbar .ctypes-host { flex: 0 0 auto; }
+.ctoolbar .ctypes { margin: 0; }
+.ctoolbar .cchips {
+  margin-left: auto;
+  margin-top: 0;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+/* 排序/筛选跟着类型标签右侧走，不和标签挤在一起 */
+.ctoolbar .cchips .chip { flex: 0 0 auto; white-space: nowrap; }
+.ctoolbar .cchips input { flex: 0 1 200px; width: 200px; min-width: 100px; }
+/* 主页里的提示固定占一行：有字没字、切换 作品/喜欢/合集 高度都不变，页面不跳 */
+#creatorPanel.chome #cHint {
+  display: block;
+  min-height: 18px;
+  line-height: 18px;
+  margin: 5px 2px 0;
+}
 .cchips {
   display: flex;
   align-items: center;
@@ -3056,8 +3084,8 @@ body.playing #tasks { padding-bottom: 54px; }
   backdrop-filter: none;
 }
 .cchips input {
-  flex: 1 1 170px;
-  min-width: 110px;
+  flex: 1 1 140px;
+  min-width: 80px;
   height: 26px;
   padding: 0 9px;
   border: 1px solid var(--line);
@@ -3072,6 +3100,7 @@ body.playing #tasks { padding-bottom: 54px; }
 
 /* 这个号能看什么：作品 / 喜欢 / 合集 / 音乐，一排标签切换 */
 .ctypes-host[hidden] { display: none; }
+.ctypes-host { display: flex; align-items: center; gap: 8px; }
 .ctypes {
   display: flex;
   align-items: center;

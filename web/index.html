@@ -175,13 +175,16 @@
              autocomplete="off" spellcheck="false">
       <button id="cGo">查找</button>
     </div>
-    <div class="cchips" id="cChips" hidden>
-      <button type="button" class="chip on" data-o="pubdate">最新发布</button>
-      <button type="button" class="chip" data-o="click">最多播放</button>
-      <input id="cKw" placeholder="在这个号的视频里筛选（可选）" autocomplete="off" spellcheck="false">
+    <!-- 作品/喜欢/合集 与 排序/筛选 收在同一行：切换类型时这一行高度不变，页面不跳 -->
+    <div class="ctoolbar" id="cToolbar">
+      <div class="ctypes-host" id="cTypesHost" hidden></div>
+      <div class="cchips" id="cChips" hidden>
+        <button type="button" class="chip on" data-o="pubdate">最新发布</button>
+        <button type="button" class="chip" data-o="click">最多播放</button>
+        <input id="cKw" placeholder="在这个号的视频里筛选（可选）" autocomplete="off" spellcheck="false">
+      </div>
     </div>
     <div class="mhint" id="cHint"></div>
-    <div class="ctypes-host" id="cTypesHost" hidden></div>
     <div class="mbar" id="cBar" hidden>
       <label class="mcheck">
         <input type="checkbox" id="cAll">

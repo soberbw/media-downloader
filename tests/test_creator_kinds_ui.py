@@ -252,6 +252,30 @@ def main():
                                  timeout=8000)
             check(pg.locator("#cColBack").count() == 0, "切回作品后不再显示返回合集")
 
+            # 切换 作品 / 喜欢 / 合集 时，类型标签和提示行位置不能变，页面不能跳
+            def layout():
+                return pg.evaluate("""() => {
+                  const r = (s) => { const e = document.querySelector(s); if (!e) return null;
+                    const b = e.getBoundingClientRect();
+                    return {top: Math.round(b.top), h: Math.round(b.height)}; };
+                  return {types: r('#cTypesHost'), hint: r('#cHint'),
+                          txt: ((document.querySelector('#cHint') || {}).textContent || '')};
+                }""")
+            m_works = layout()
+            pg.locator('#cTypes .ctype[data-k="collections"]').click()
+            pg.wait_for_selector(".ccol", timeout=8000)
+            m_cols = layout()
+            pg.locator('#cTypes .ctype[data-k="likes"]').click()
+            pg.wait_for_function(
+                "() => (document.querySelector('#cTypes .ctype.on')||{}).textContent === '喜欢'",
+                timeout=8000)
+            m_likes = layout()
+            check(m_works["types"] == m_cols["types"] == m_likes["types"],
+                  "作品/合集/喜欢 切换时类型标签行位置、高度不变，按钮不跳")
+            check(m_works["hint"]["h"] == m_cols["hint"]["h"] == m_likes["hint"]["h"] > 0
+                  and all(m["txt"].strip() for m in (m_works, m_cols, m_likes)),
+                  "提示固定占一行，不会有时多一行字把页面顶下去")
+
             # 抖音：四个标签，合集和原声
             pg.fill("#cQuery", DY)
             pg.locator("#cGo").click()

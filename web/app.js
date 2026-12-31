@@ -5359,6 +5359,8 @@ function renderCreator() {
   }
   const typesHost = $("#cTypesHost");
   const typesHtml = (cMode === "collections" || cMode === "videos") && cCreator ? cTypesHTML() : "";
+  const panel = $("#creatorPanel");
+  if (panel) panel.classList.toggle("chome", !!typesHtml);
   if (typesHost) {
     typesHost.innerHTML = typesHtml;
     typesHost.hidden = !typesHtml;
@@ -5628,9 +5630,7 @@ async function creatorResolve(q, cursor, append, refresh, nameHint, kind) {
     cCursor = r.next || "";
     cHasMore = !!r.has_more;
     cTotal = r.total || cCollections.length;
-    if (hint) hint.textContent = r.hint || (cHasMore
-      ? "点开一个合集查看里面的作品；也可以继续展开更多合集"
-      : "点开一个合集查看里面的作品，可整集勾选或一键下载");
+    if (hint) hint.textContent = r.hint || "点开合集查看里面的作品，可整集勾选或一键下载";
     renderCreator();
     return;
   }
@@ -5659,9 +5659,9 @@ async function creatorResolve(q, cursor, append, refresh, nameHint, kind) {
     cSel = new Set(cItems.map((_, i) => i));   // 默认全选已展开的，可直接下
   }
   if (hint) {
-    hint.textContent = r.hint || (cHasMore
-      ? "默认已全选已展开的作品；可取消勾选，也可继续展开更多 / 按播放量排序"
-      : "");
+    const thing = cKind === "likes" ? "喜欢" : cKind === "music" ? "原声" : "作品";
+    hint.textContent = r.hint || (!cItems.length ? ""
+      : "已勾选已展开的" + thing + "，可取消勾选，也可一键下载全部");
   }
   renderCreator();
 }

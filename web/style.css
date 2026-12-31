@@ -4394,22 +4394,7 @@ body:not(.shell-webview) { --titlebar: #e3e3e3; }
   .login-row .need { background: #3a3325; color: #e0b877; border-color: #4a412e; }
 }
 
-/* 设置：支持网站收成一句，点开再看全部 */
-.sup-sum {
-  border: none;
-  background: none;
-  padding: 2px 0;
-  font-family: inherit;
-  font-size: 11.5px;
-  color: var(--text-2);
-  cursor: pointer;
-  text-align: left;
-  line-height: 1.6;
-}
-.sup-sum:hover { color: var(--text); }
-.sup-sum b { font-weight: 500; color: var(--text); }
-.sup-sum .arw { color: var(--hint); margin-left: 4px; }
-.sup-list { margin-top: 4px; }
+/* 设置：支持网站直接平铺列全（不再折叠） */
 .sup-list[hidden] { display: none; }
 
 /* 设置：小链接（自定义 / 恢复默认） */

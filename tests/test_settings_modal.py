@@ -106,17 +106,14 @@ def main():
                 assert pg.locator(".chips .chip").nth(i).is_visible(), "第 %d 个存项没露出来" % (i + 1)
             assert pg.locator("#cfgProxy").count() == 0, "代理输入框该收走了（有梯子会自动用）"
             txt = pg.inner_text("#drawer")
-            for bad in ("解析接口", "视频号", "自动更新", "高级设置", "支持平台"):
+            for bad in ("解析接口", "自动更新", "高级设置", "支持平台"):
                 assert bad not in txt, "「%s」还占着设置的地方" % bad
-            log("  OK 常用项全平铺（%.0fx%.0f），解析接口 / 视频号 / 自动更新开关都不在" % (c0["w"], c0["h"]))
+            log("  OK 常用项全平铺（%.0fx%.0f），解析接口 / 自动更新开关都不在（支持网站里正常列出视频号）" % (c0["w"], c0["h"]))
 
-            # ①b 支持网站：平时只留一句摘要，点开才列全
-            assert pg.locator('#supSum').is_visible(), "支持网站摘要没露出来"
-            assert not pg.locator('#support').is_visible(), "支持网站默认就该收着"
-            assert "23" in pg.inner_text('#supSum') and "查看全部" in pg.inner_text('#supSum'), \
-                "摘要没写站数和「查看全部」: %s" % pg.inner_text('#supSum')
-            pg.locator('#supSum').click()
-            pg.wait_for_timeout(150)
+            # ①b 支持网站：直接展开列全，不折叠、不带重复的首行摘要
+            assert pg.locator('#supSum').count() == 0, "支持网站不该再有折叠摘要"
+            assert pg.locator('#support').is_visible(), "支持网站默认就该直接展开"
+            pg.wait_for_timeout(100)
             sup = pg.evaluate("""() => {
                 const box = document.querySelector('#supBox');
                 if (!box) return null;
@@ -124,7 +121,11 @@ def main():
                 const body = document.querySelector('#drawer .drawer-body');
                 const br = body.getBoundingClientRect();
                 const kids = [...document.querySelectorAll('#setMain > *')];
-                return {n: box.querySelectorAll('.pl-item').length,
+                const items = [...box.querySelectorAll('.pl-item')];
+                const names = items.map((el) => el.textContent.replace(/\\u00a0·\\s*$/, '').trim());
+                return {n: items.length,
+                        names: names,
+                        dupNames: names.filter((x, i) => names.indexOf(x) !== i),
                         text: box.innerText.replace(/\\s+/g, ' ').trim(),
                         inDrawer: !!box.closest('#drawer'),
                         last: kids[kids.length - 1] === box,
@@ -138,9 +139,10 @@ def main():
             for want in ("B站", "抖音", "网易云音乐"):
                 assert want in sup["text"], "支持列表里少了 %s" % want
             assert "视频号" in sup["text"], "视频号（登录后能下）应该在支持列表里"
-            assert sup["visible"], "点开后支持列表没露出来: %s" % sup
+            assert not sup["dupNames"], "支持列表里有重复平台: %s" % sup["dupNames"]
+            assert sup["visible"], "支持列表没露出来: %s" % sup
             assert sup["font"] <= 12, "支持网站不是小字: %s" % sup["font"]
-            log("  OK 支持网站收在设置最下面（%d 个，%.1fpx，不用滚）" % (sup["n"], sup["font"]))
+            log("  OK 支持网站直接展开在设置最下面（%d 个，无重复，%.1fpx，不用滚）" % (sup["n"], sup["font"]))
             pg.screenshot(path=SHOT)
 
             # ③ 换页：卡片一点不动，只有内容换

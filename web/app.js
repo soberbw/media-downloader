@@ -1237,16 +1237,25 @@ const PLAT_ORDER = ["douyin", "bilibili", "xiaohongshu", "kuaishou", "weibo",
 function renderSupport(list) {
   if (supportRendered) return;
   supportRendered = true;
-  const box = $("#support"), sum = $("#supSum"), wrap = $("#supBox");
-  if (!box || !sum) return;
-  const usable = list.filter((p) => p.level !== "unsupported" && p.level !== "needs-api");
+  const box = $("#support"), wrap = $("#supBox");
+  if (!box) return;
   const rank = (p) => {
     const i = PLAT_ORDER.indexOf(p.id);
     return i < 0 ? PLAT_ORDER.length : i;
   };
-  const sorted = usable.slice().sort((a, b) => rank(a) - rank(b));
+  // 直接平铺列全（设置这一行本来放得下，不再折叠）；同名 / 同 id 的只留一条，避免重复
+  const seenName = Object.create(null), seenId = Object.create(null);
+  const sorted = (list || []).filter((p) => {
+    if (!p || p.level === "unsupported" || p.level === "needs-api") return false;
+    const nm = String(p.name || "").trim();
+    const id = String(p.id || "").trim();
+    if (!nm || (id && seenId[id]) || seenName[nm]) return false;
+    if (id) seenId[id] = true;
+    seenName[nm] = true;
+    return true;
+  }).sort((a, b) => rank(a) - rank(b));
 
-  box.innerHTML = "";
+  box.textContent = "";
   sorted.forEach((p, i) => {
     // 顿点粘在前一个名字后面（前面不断行），换行时才不会出现「· YouTube」这种断头
     const el = document.createElement("span");
@@ -1257,21 +1266,7 @@ function renderSupport(list) {
       : (PLAT_LEVEL_TIP[p.level] || "粘链接就能下");
     box.appendChild(el);
   });
-
-  // 平铺三行太占地方：平时只留一句「抖音、B站、小红书 等 N 个站点」，点开才列全
-  const head = sorted.slice(0, 3).map((p) => p.name).join("、");
-  sum.innerHTML = "<b>" + esc(head) + "</b> 等 " + sorted.length +
-    ' 个站点<span class="arw">查看全部 ›</span>';
-  sum.setAttribute("aria-expanded", "false");
-  box.hidden = true;
-  sum.onclick = () => {
-    const open = box.hidden;
-    box.hidden = !open;
-    sum.setAttribute("aria-expanded", String(open));
-    const arw = sum.querySelector(".arw");
-    if (arw) arw.textContent = open ? "收起 ⌃" : "查看全部 ›";
-    refreshDrawerFades();
-  };
+  box.hidden = false;
   if (wrap) wrap.hidden = !sorted.length;
 }
 

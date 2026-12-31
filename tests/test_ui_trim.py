@@ -59,6 +59,7 @@ PLATS = [
     {"id": "bilibili", "name": "B站", "level": "full"},
     {"id": "xiaohongshu", "name": "小红书", "level": "full"},
     {"id": "kuaishou", "name": "快手", "level": "full"},
+    {"id": "douyin_dup", "name": "抖音", "level": "full"},   # 故意的重复项：列表里只该出现一次
 ]
 
 
@@ -177,22 +178,18 @@ def main():
             check(len(set(styles)) == 1,
                   "投喂和旁边按钮字号 / 高度 / 内边距 / 配色完全一致: %r" % styles)
 
-            # —— 3. 设置：支持网站折叠、去重/分流摘要、模板恢复默认、自定义直达、自动更新开关 ——
+            # —— 3. 设置：支持网站直接展开（不折叠、不重复）、说明句已删、模板恢复默认、自定义直达、自动更新开关 ——
             page.locator("#openSet").click()
             page.locator("#drawer").wait_for(state="visible")
             page.wait_for_timeout(200)
-            sup = page.locator("#supSum")
-            check(sup.is_visible() and "等 4 个站点" in sup.inner_text()
-                  and "查看全部" in sup.inner_text(),
-                  "支持网站默认只留一句摘要: %r" % sup.inner_text())
-            check(page.locator("#support").is_hidden(), "支持网站明细默认收起")
-            sup.click()
-            page.wait_for_timeout(120)
-            check(page.locator("#support").is_visible()
-                  and "抖音" in page.locator("#support").inner_text(),
-                  "点摘要才展开支持网站列表")
-            sup.click()
-            check(page.locator("#support").is_hidden(), "再点一下收起")
+            check(page.locator("#supSum").count() == 0, "支持网站不再有折叠摘要按钮")
+            sup_list = page.locator("#support")
+            sup_txt = sup_list.inner_text() if sup_list.is_visible() else ""
+            check(sup_list.is_visible() and "抖音" in sup_txt and "B站" in sup_txt,
+                  "支持网站默认直接展开列全: %r" % sup_txt)
+            check(sup_list.locator(".pl-item").count() == 4,
+                  "支持网站列表去重后是 4 项: %d" % sup_list.locator(".pl-item").count())
+            check(sup_txt.count("抖音") == 1, "重复的平台只出现一次: %r" % sup_txt)
             check(page.locator("#dedupeNote").count() == 0
                   and page.locator("#netSplitNote").count() == 0,
                   "设置里不再显示去重 / 分流说明句（用户要求删掉）")

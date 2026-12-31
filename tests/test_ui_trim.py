@@ -155,7 +155,7 @@ def main():
             check(page.locator("#dirPopPath").input_value() == tmp + "/新位置"
                   and any(p == "config" and b.get("out_dir") == tmp + "/新位置"
                           for p, b in calls),
-                  "弹窗里点「更改…」能换下载位置并保存")
+                  "弹窗里点「更改」能换下载位置并保存")
             calls.clear()
             page.locator("#dirDefChip").click()
             page.wait_for_timeout(250)

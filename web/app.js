@@ -2036,7 +2036,7 @@ if (_dirOpenBtn) _dirOpenBtn.onclick = async () => {
 };
 const _dirPickBtn = $("#dirPopPick");
 if (_dirPickBtn) _dirPickBtn.onclick = async () => {
-  const picked = await openPicker(_dirPickBtn, "更改…");
+  const picked = await openPicker(_dirPickBtn, "更改");
   if (!picked) return;
   if (await saveDir(picked)) {
     const p = $("#dirPopPath");

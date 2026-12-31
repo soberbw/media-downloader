@@ -165,14 +165,12 @@ def main():
             check(any(c[0] == "cancel" and c[1] == {"id": "B"} for c in calls),
                   "暂停中的任务可以取消")
 
-            # 设置里的去重规则说明
+            # 设置里不再堆去重说明句（规则本身由去重逻辑保证）
             page.locator('#openSet').click()
-            page.locator('#dedupeNote').wait_for()
-            note = page.locator('#dedupeNote').inner_text()
-            tip = page.locator('#dedupeNote').get_attribute("title") or ""
-            check("自动去重" in note and "自动跳过" in tip and "文件被删除后" in tip
-                  and "重新下载" in tip,
-                  "设置里写明去重规则（一句摘要 + 悬停看完整说明：已有文件自动跳过，删除后会重下）")
+            page.wait_for_timeout(250)
+            check(page.locator('#dedupeNote').count() == 0
+                  and page.locator('#netSplitNote').count() == 0,
+                  "设置里不再显示去重 / 分流两句说明")
 
             # 窄窗也不溢出
             page.set_viewport_size({"width": 420, "height": 700})

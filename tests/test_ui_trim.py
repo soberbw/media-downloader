@@ -162,14 +162,9 @@ def main():
                   "点摘要才展开支持网站列表")
             sup.click()
             check(page.locator("#support").is_hidden(), "再点一下收起")
-            dnote = page.locator("#dedupeNote")
-            check("自动去重" in dnote.inner_text() and "文件还在就跳过" in dnote.inner_text()
-                  and "文件被删除后" in (dnote.get_attribute("title") or ""),
-                  "去重说明：一句摘要 + 悬停看完整规则")
-            nnote = page.locator("#netSplitNote")
-            check("国内直连" in nnote.inner_text() and "梯子" in nnote.inner_text()
-                  and "直连" in (nnote.get_attribute("title") or ""),
-                  "分流说明：一句摘要 + 悬停看完整规则")
+            check(page.locator("#dedupeNote").count() == 0
+                  and page.locator("#netSplitNote").count() == 0,
+                  "设置里不再显示去重 / 分流说明句（用户要求删掉）")
             page.locator("#nameCustom").click()
             page.wait_for_timeout(250)
             check(page.locator("#setAdv").is_visible(), "「自定义…」直达高级页")

@@ -208,8 +208,8 @@ def main():
     check(_proxy_of(server._PING_OPENER) == {}, "server 封面 / 试听 / 探活直连")
     with open(os.path.join(ROOT, "web", "index.html"), encoding="utf-8") as f:
         html = f.read()
-    check("netSplitNote" in html and "国内直连，国外自动走梯子" in html,
-          "设置里有国内直连 / 境外走代理的说明")
+    check("netSplitNote" not in html and "省流量：国内直连" not in html,
+          "设置里不再堆国内直连 / 境外代理的说明句（行为本身生效即可）")
 
     print("ALL PASS (%d)" % PASS)
 

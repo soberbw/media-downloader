@@ -142,7 +142,18 @@ def copytree(src, dst, skip=("__pycache__",)):
             # 开发机就地改代码会留 *.bak-日期 / 图标刷新标记，这些不进分发包
             if low.endswith((".pyc", ".tmp")) or ".bak" in low or low.startswith(".icon_refresh"):
                 continue
-            shutil.copy2(os.path.join(root, f), os.path.join(target, f))
+            src_f = os.path.join(root, f)
+            dst_f = os.path.join(target, f)
+            try:
+                shutil.copy2(src_f, dst_f)
+            except OSError:
+                # 便携版正开着时，运行中的 exe / dll / 运行时文件会被占用
+                # （PermissionError，或 WinError 1224「文件被映射进内存」）。
+                # 目标已经有了就跳过（同一版本的文件内容不变），别让整次同步失败；
+                # 目标没有说明是真缺文件，照旧报错。
+                if not os.path.isfile(dst_f):
+                    raise
+                print("  跳过被占用的文件:", os.path.relpath(dst_f, dst))
 
 
 #: ffmpeg 的常见安装位置（PATH 里找不到时按这些兜）

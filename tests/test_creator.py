@@ -586,6 +586,63 @@ def test_add_blocks_per_url_hints():
     assert r2["ok"] and m2.calls[0][2]["title"] == "电影正片"
 
 
+def test_yt_channel_feed_url_and_thumb():
+    f = creator._yt_channel_feed_url
+    assert f("https://www.youtube.com/channel/UCabc") == "https://www.youtube.com/channel/UCabc/videos"
+    assert f("https://www.youtube.com/@MediaStorm") == "https://www.youtube.com/@MediaStorm/videos"
+    assert f("https://www.youtube.com/@MediaStorm/featured") == "https://www.youtube.com/@MediaStorm/videos"
+    assert f("https://www.youtube.com/@MediaStorm/shorts") == "https://www.youtube.com/@MediaStorm/shorts"
+    assert f("https://www.youtube.com/playlist?list=PL1") == "https://www.youtube.com/playlist?list=PL1"
+
+    import types
+    cap = {}
+
+    class FakeYDL(object):
+        def __init__(self, opts):
+            cap["opts"] = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            cap["url"] = url
+            return {"extractor_key": "YoutubeTab", "id": "UCabc", "title": "频道",
+                    "entries": [{"id": "vid123", "url": "https://www.youtube.com/watch?v=vid123",
+                                 "title": "真实视频"}]}
+
+    fake = types.ModuleType("yt_dlp")
+    fake.YoutubeDL = FakeYDL
+    old = sys.modules.get("yt_dlp")
+    sys.modules["yt_dlp"] = fake
+    try:
+        r = creator._ytdlp_flat("https://www.youtube.com/channel/UCabc", {"proxy": ""}, limit=5)
+    finally:
+        if old is None:
+            sys.modules.pop("yt_dlp", None)
+        else:
+            sys.modules["yt_dlp"] = old
+    assert cap["url"] == "https://www.youtube.com/channel/UCabc/videos", cap["url"]
+    it = r["items"][0]
+    assert it["title"] == "真实视频" and it["url"].endswith("vid123")
+    assert it["cover"] == "https://i.ytimg.com/vi/vid123/mqdefault.jpg", it["cover"]
+
+
+def test_yt_img_proxy_and_chip_style():
+    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "server.py"),
+               encoding="utf-8").read()
+    assert "ytimg.com" in src and "ggpht.com" in src and "YT_IMG_HOSTS" in src
+    js = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "app.js"),
+              encoding="utf-8").read()
+    assert "ytimg|ggpht|googleusercontent" in js
+    assert '/vi/$1/mqdefault.jpg' in js
+    css = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "style.css"),
+               encoding="utf-8").read()
+    assert ".cchips .chip.on" in css and "backdrop-filter: none" in css
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

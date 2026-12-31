@@ -1650,12 +1650,46 @@ def _xhs_user(uid, cfg, cursor="", limit=30):
     }
 
 
+def _yt_channel_feed_url(url):
+    """YouTube 频道根链接 / @handle / channel/ID 直接丢给 yt-dlp，列出来的是
+    「Videos / Shorts」两个频道标签，不是真正的视频。补成 /videos 才拿作品列表。"""
+    try:
+        us = urllib.parse.urlsplit(str(url or "").strip())
+    except Exception:
+        return url
+    h = (us.hostname or "").lower()
+    if not (h == "youtube.com" or h.endswith(".youtube.com")):
+        return url
+    parts = [x for x in (us.path or "").split("/") if x]
+    if not parts:
+        return url
+    if parts[0].startswith("@"):
+        if len(parts) == 1:
+            parts.append("videos")
+        elif len(parts) == 2 and parts[1] in ("featured", "home"):
+            parts[1] = "videos"
+        else:
+            return url
+    elif parts[0] in ("channel", "c", "user"):
+        if len(parts) == 2:
+            parts.append("videos")
+        elif len(parts) >= 3 and parts[2] in ("featured", "home"):
+            parts[2] = "videos"
+        else:
+            return url
+    else:
+        return url
+    return urllib.parse.urlunsplit((us.scheme or "https", us.netloc or "www.youtube.com",
+                                    "/" + "/".join(parts), us.query, us.fragment))
+
+
 def _ytdlp_flat(url, cfg, page=1, limit=30):
     """通用频道 / 播放列表 / 合集扁平列举：只取元数据，不下载视频。"""
     try:
         import yt_dlp
     except Exception:
         raise RuntimeError("缺少 yt-dlp 组件，没法列举这个主页")
+    url = _yt_channel_feed_url(url)
     pid, pname, _ = core.detect_platform(url)
     proxy = core.resolve_proxy(pid, (cfg or {}).get("proxy"))
     ck = _cookie_path(pid)
@@ -1698,6 +1732,9 @@ def _ytdlp_flat(url, cfg, page=1, limit=30):
         cover = str(e.get("thumbnail") or "")
         if not cover and isinstance(e.get("thumbnails"), list) and e["thumbnails"]:
             cover = str(e["thumbnails"][-1].get("url") or "")
+        if not cover and vid and ("youtube" in pid or "youtube" in (info.get("extractor_key") or "").lower()):
+            # 扁平列举时 yt-dlp 常常不给封面：按视频 id 拼 YouTube 官方缩略图
+            cover = "https://i.ytimg.com/vi/%s/mqdefault.jpg" % vid
         title = str(e.get("title") or "").strip()
         if not title:
             title = "视频 " + (vid or u[-12:])

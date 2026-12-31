@@ -4436,14 +4436,14 @@ function initRecognize() {
    B站图床浏览器直连会被 Chrome 的 ORB 拦掉（net::ERR_BLOCKED_BY_ORB），
    豆瓣图床有防盗链 —— 这两类统一走服务端代取，
    服务端还会顺手把 B站原图压成小图（原图一张 1.8MB，列表里扛不住）。 */
-const IMG_PROXY_HOST = /(^|\.)(hdslb|doubanio|bilibili)\.com/i;
+const IMG_PROXY_HOST = /(^|\.)(hdslb|doubanio|bilibili|ytimg|ggpht|googleusercontent)\.com/i;
 function imgUrl(u) {
   if (!u) return "";
   // 网易云封面原图动辄几百 KB，列表里缩一下够看就行
   if (/music\.126\.net/.test(u) && u.indexOf("param=") < 0) u += "?param=200y200";
-  // YouTube 的 hq720 换成 mqdefault，小一圈
-  if (/ytimg\.com/.test(u) && u.indexOf("hq720.jpg") > 0) {
-    u = u.replace("hq720.jpg", "mqdefault.jpg");
+  // YouTube 缩略图统一收成 mqdefault 小图（hq720 / maxres 太大，有的规格还 404）
+  if (/ytimg\.com/.test(u) && /\/vi\/[^/]+\//.test(u)) {
+    u = u.replace(/\/vi\/([^/]+)\/[^/?#]+.*$/, "/vi/$1/mqdefault.jpg");
   }
   if (IMG_PROXY_HOST.test(u)) return "/api/proxy_img?u=" + encodeURIComponent(u);
   return u;

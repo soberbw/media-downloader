@@ -84,11 +84,16 @@ _music_url = core.music_song_url
 # 封面 / 海报代理：只放行这几个域名
 # hdslb.com  —— 浏览器直连会被 Chrome 的 ORB 拦（net::ERR_BLOCKED_BY_ORB）
 # doubanio.com —— 有防盗链，必须带 Referer
-IMG_PROXY_HOSTS = ("hdslb.com", "doubanio.com", "bilibili.com")
+IMG_PROXY_HOSTS = ("hdslb.com", "doubanio.com", "bilibili.com",
+                   "ytimg.com", "ggpht.com", "googleusercontent.com")
 IMG_REFERER = {
     "doubanio.com": "https://movie.douban.com/",
     "bilibili.com": "https://www.bilibili.com/",
+    "ytimg.com": "https://www.youtube.com/",
+    "ggpht.com": "https://www.youtube.com/",
+    "googleusercontent.com": "https://www.youtube.com/",
 }
+YT_IMG_HOSTS = ("ytimg.com", "ggpht.com", "googleusercontent.com")
 IMG_CACHE = {}          # url -> (content-type, bytes)
 
 
@@ -763,8 +768,13 @@ class Handler(BaseHTTPRequestHandler):
                 "Referer": _img_referer(host),
                 "Accept": "image/avif,image/webp,image/*,*/*;q=0.8",
             })
-            # 封面 / 试听都来自国内图床和音乐 CDN：直连，别跟着系统代理走
-            with _PING_OPENER.open(req, timeout=15) as r:
+            # 封面 / 试听：国内图床直连；YouTube 缩略图 / 头像走它自己的线路（和频道解析一致）
+            op = _PING_OPENER
+            if host.endswith(YT_IMG_HOSTS):
+                px = core.resolve_proxy("youtube", CFG.get("proxy"))
+                op = (urllib.request.build_opener(urllib.request.ProxyHandler({"http": px, "https": px}))
+                      if px else _PING_OPENER)
+            with op.open(req, timeout=15) as r:
                 data = r.read()
                 ct = r.headers.get("Content-Type") or ""
             if not ct.startswith("image/"):

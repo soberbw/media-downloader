@@ -3040,10 +3040,20 @@ body.playing #tasks { padding-bottom: 54px; }
   font-size: 12px;
   cursor: pointer;
 }
-.cchips .chip.on {
+.cchips .chip,
+.cchips .chip:hover {
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.cchips .chip.on,
+.cchips .chip.on:hover {
   background: var(--ink);
   border-color: var(--ink);
   color: var(--on-ink);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .cchips input {
   flex: 1 1 170px;

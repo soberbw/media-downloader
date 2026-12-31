@@ -185,8 +185,8 @@ def main():
         appjs = open(os.path.join(ROOT, "web", "app.js"), encoding="utf-8").read()
         check('"author_dir": True' in src_srv, "server 默认开启按作者归档")
         check('if "author_dir" in data' in src_srv, "/api/config 能保存这个开关")
-        check('id="cfgAuthorDir"' in html and "按作者分类" in html,
-              "设置面板「文件名」一行里有「按作者分类」勾选")
+        check('id="cfgAuthorDir"' in html and "按作者建文件夹" in html,
+              "设置面板「文件名」一行里有「按作者建文件夹」勾选")
         check("按作者建文件夹：" in html, "悬停提示里写明按作者建文件夹的规则")
         check('$("#cfgAuthorDir").checked = cfg.author_dir !== false' in appjs,
               "打开设置时默认勾上")

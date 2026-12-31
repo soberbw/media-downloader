@@ -613,6 +613,24 @@ def note_sync(results, missing=None):
     _save_ext_report()
 
 
+_EXT_SEEN_SAVED = {"at": 0}
+
+
+def note_ext_seen():
+    """扩展的定时探活：刷新「最近还见过它」的时间戳。
+
+    首页「还没装小助手」的横幅据此不冤枉老用户：软件重启后扩展第一次探活
+    就把它算回老用户，不用等下一次登录态同步。最多每 60 秒落一次盘。
+    """
+    now = int(time.time())
+    if now - int(_EXT_REPORT["at"] or 0) <= 0:
+        return
+    _EXT_REPORT["at"] = now
+    if now - _EXT_SEEN_SAVED["at"] >= 60:
+        _EXT_SEEN_SAVED["at"] = now
+        _save_ext_report()
+
+
 def note_extension(data):
     """扩展每次同步会报自己的版本和站点清单。用它判断「装的是旧扩展」：
     旧扩展的清单里没有新加的站点，那种情况光让用户重新登录是没用的，
@@ -699,11 +717,17 @@ def extension_info():
     # 扩展以前是能用的 → 现在缺站点就是扩展旧了，宁可多提示一次，
     # 也别让人盯着「未登录」一直点重新检查
     known = bool(_EXT_REPORT["at"]) or _has_any_cookie()
+    # 最近 3 天内扩展来上过报 = 这台电脑装过小助手（重启软件后还没等到它连上来而已）。
+    # 首页的「还没装」横幅只对真正没见过扩展的人显示，别冤枉老用户。
+    seen_at = int(_EXT_REPORT["at"] or 0)
+    recent = bool(seen_at) and (time.time() - seen_at < 3 * 86400)
     return {
         "dir": EXT_DIR,
         "exists": os.path.isdir(EXT_DIR) and os.path.isfile(
             os.path.join(EXT_DIR, "manifest.json")),
         "synced": _EXT_SYNC["at"] > 0,
+        "known": recent,
+        "seen_at": seen_at,
         "synced_at": _EXT_SYNC["at"],
         "synced_count": _EXT_SYNC["count"],
         "version": _EXT_REPORT["version"],
@@ -1115,13 +1139,56 @@ def open_ext_dir():
         return False, "打不开文件夹：%s" % str(e)[:100]
 
 
-def setup_ext():
-    """「选中扩展文件夹」：选中文件夹，顺便把它的路径放进剪贴板。
+def _open_browser_window():
+    """在默认浏览器（Chromium 系）里开一个空白新窗口，顺手把它带到最前面。
 
-    chrome:// 是特权内部页，外部程序打不开（命令行传进去只会被换成新标签页），
-    而浏览器菜单里本来就有「扩展程序 → 管理扩展程序」这条路。路径复制好，
-    「加载未打包」的弹窗里粘贴一下就能直达，不用一层层翻目录。
+    chrome://extensions 这种内部页没法从外面直接打开（命令行传进去只会变新标签页），
+    但开个新窗口就省了用户自己切浏览器：接着地址栏 Ctrl+L → Ctrl+V → 回车就到了。
+    默认浏览器不是 Chromium（Firefox / Safari）就不开，免得开错地方。
     """
+    d = default_browser()
+    exe = d.get("exe") or ""
+    if not (exe and d.get("chromium")):
+        return False
+    if os.environ.get("VDL_NO_OPEN") == "1":   # 自测时别真弹窗口
+        return True
+    try:
+        kw = {}
+        if sys.platform == "win32":
+            kw["creationflags"] = 0x08000000   # CREATE_NO_WINDOW：不闪黑框
+        subprocess.Popen([exe, "--new-window"], close_fds=True, **kw)
+        return True
+    except Exception:
+        return False
+
+
+def setup_ext(step=""):
+    """安装小助手的每一步都能一键完成。
+
+    step="url"  → 复制 chrome://extensions，并在默认浏览器开个新窗口（地址栏粘上回车就到）
+    step="dir"  → 只复制扩展文件夹路径（「加载已解压的扩展程序」弹窗里粘贴用）
+    step="show" → 在文件管理器里选中扩展文件夹
+    step=""     → 老行为：选中文件夹 + 复制它的路径
+    """
+    step = str(step or "").strip().lower()
+    pk = paste_key()
+    if step == "url":
+        copied = copy_to_clipboard("chrome://extensions")
+        opened = _open_browser_window()
+        if copied:
+            msg = ("扩展页地址已复制。" + ("已打开浏览器新窗口：" if opened else "切到浏览器：")
+                   + "地址栏按 %s 粘贴、回车，就到了" % pk)
+        else:
+            msg = "在浏览器地址栏输入 chrome://extensions 回车（Edge 是 edge://extensions）"
+        return True, msg
+    if step == "dir":
+        path = os.path.normpath(EXT_DIR)
+        if copy_to_clipboard(path):
+            return True, ("扩展文件夹路径已复制：在「加载已解压的扩展程序」弹出的框里 %s 粘贴、"
+                          "回车（还没关的话再点一下「选择文件夹」）" % pk)
+        return True, "扩展文件夹在这里：%s" % path
+    if step == "show":
+        return open_ext_dir()
     ok_dir, msg_dir = open_ext_dir()
     if not ok_dir:
         return False, msg_dir
@@ -1129,7 +1196,7 @@ def setup_ext():
     menu = "去浏览器右上角 ⋮ →「扩展程序」→「管理扩展程序」"
     if copied:
         return True, ("文件夹已选中、地址已复制；%s，加载弹窗里粘贴（%s）就到"
-                      % (menu, paste_key()))
+                      % (menu, pk))
     return True, "文件夹已选中；" + menu
 
 

@@ -38,7 +38,7 @@ def read(*p):
 
 log("=== 1. 清单 ===")
 mf = json.loads(read(EXT, "manifest.json"))
-check(mf["version"] == "1.2.10", "版本升到 1.2.10（自更新更稳：弹窗不打断 + 重试封顶）")
+check(mf["version"] == "1.2.11", "版本升到 1.2.11（软件界面打开就探活：重启后马上认出小助手）")
 check("<all_urls>" in mf["host_permissions"], "注入范围是全站（用户选的那档）")
 for _p in ("cookies", "storage", "alarms", "webRequest", "tabs", "downloads", "scripting"):
     check(_p in mf["permissions"], "权限里有 %s" % _p)
@@ -96,6 +96,13 @@ check("onerror" in read(EXT, "popup.js"),
       "预览加载失败有兜底提示")
 check("if (!direct) return sendPage();" in bg,
       "没抓到完整地址（或只有分片）时退到整页解析，不再直接报「没抓到」")
+check("apphello" in ct and "apphello" in bg,
+      "打开本机下载器界面时内容脚本叫后台立刻探活（不等 5 分钟闹钟）")
+check("127\\.0\\.0\\.1|localhost" in ct and "extBanner" in ct,
+      "只在本机下载器自己的界面里打这个招呼，不误伤别的站点")
+check("/api/ping?ext=1" in bg, "探活带 ext=1，后端据此刷新「最近见过扩展」")
+check("seenBoot" in bg and "boot" in bg,
+      "软件重启（boot 变了）后扩展自动重新同步一次登录态")
 
 log("=== 4. Referer 真的进了请求头 ===")
 import hls  # noqa: E402
@@ -320,7 +327,7 @@ check("function extVerCmp" in _appjs and "disk_version" in _appjs,
 check("浏览器里还是旧版" in _appjs, "旧版扩展会明说，不再假装已连上")
 check("刷新扩展（只需这一次）" in _appjs, "提示只让人刷一次，之后自动")
 _note = read(EXT, "安装说明.txt")
-check("1.2.10" in _note and "解析整页" in _note,
+check("1.2.11" in _note and "解析整页" in _note,
       "安装说明写清了两条下载路和老版本只需手动刷一次")
 # 扩展同步的站点清单必须覆盖后端所有 SITES：漏一个就会被 extension_info 判成「扩展旧了」
 import re as _re

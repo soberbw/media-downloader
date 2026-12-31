@@ -31,8 +31,9 @@ CODE_FILES = [
     "books.py", "sph.py", "music.py", "suno.py", "suno_aes.py", "netdisk.py",
     "hls.py", "login.py", "search.py", "movies.py", "recognize.py",
     "sources.py", "aggregate.py", "intent.py", "paths.py", "updater.py",
-    "bt.py", "cms.py", "creator.py", "hongguo.py",
+    "bt.py", "cms.py", "creator.py", "hongguo.py", "douyin_sign.py",
     "picker.py", "picker_win.py", "version.txt", "README.md", "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
     "requirements.txt", "start.bat", "诊断.bat", "启动.command", "package.json",
 ]
 CODE_DIRS = ["web", "browser-extension", "electron"]

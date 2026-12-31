@@ -20,6 +20,18 @@
   if (window.__vdlGrab) return;
   window.__vdlGrab = true;
 
+  /* 本机下载器自己的界面：不需要抓取圆钮，只跟后台打个招呼，
+     让扩展立刻探活（软件重启后马上重新同步登录态，首页横幅也能马上消失）。 */
+  if (IS_TOP && /^(127\.0\.0\.1|localhost)$/i.test(location.hostname)
+      && document.getElementById("extBanner")) {
+    try {
+      chrome.runtime.sendMessage({ type: 'apphello' }, function () {
+        void (chrome.runtime && chrome.runtime.lastError);
+      });
+    } catch (e) {}
+    return;
+  }
+
   var MIN_W = 160;      // 小于这个尺寸的多是背景 / 预加载 / 音频占位，不算视频
   var MIN_H = 88;
   var SIZE = 40;

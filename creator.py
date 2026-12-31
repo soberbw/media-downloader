@@ -7,10 +7,12 @@
   - 抖音 / 小红书主页有 JS 反爬，列不出来时给明确可执行的提示，不假装「搜不到」。
 """
 import html
+import http.client
 import http.cookiejar
 import json
 import os
 import re
+import ssl
 import threading
 import time
 import urllib.error
@@ -23,6 +25,9 @@ import paths as paths_mod
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+# 抖音 web 接口的 UA：签名（a_bogus）和请求头必须用同一个，改了就 403
+UA_DY = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+         "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
 BILI_REFERER = "https://www.bilibili.com/"
 
 CACHE_TTL = 240
@@ -79,14 +84,21 @@ def _cookie_path(pid):
     return os.path.join(paths_mod.cookie_dir(), "%s.txt" % pid)
 
 
+def _cookie_file(pid, cfg):
+    """这个平台 Cookie 文件的绝对路径（配置里指定了别的文件就优先用它）。"""
+    cfg = cfg or {}
+    ck = str(cfg.get("cookies_file") or "").strip()
+    if ck and not os.path.isabs(ck):
+        ck = os.path.join(paths_mod.data_dir(), ck)
+    if ck and os.path.isfile(ck):
+        return ck
+    return _cookie_path(pid)
+
+
 def _opener(pid, cfg):
     """复用带 Cookie 的 opener，避免每翻一页都重读 Cookie 文件。"""
     proxy = ((cfg or {}).get("proxy") or "").strip()
-    ck = ((cfg or {}).get("cookies_file") or "").strip()
-    if ck and not os.path.isabs(ck):
-        ck = os.path.join(paths_mod.data_dir(), ck)
-    if not ck or not os.path.isfile(ck):
-        ck = _cookie_path(pid)
+    ck = _cookie_file(pid, cfg)
     mt = os.path.getmtime(ck) if os.path.isfile(ck) else 0
     key = (pid, proxy, ck, mt, int(time.time() // 300))
     with _cache_lock:
@@ -482,55 +494,220 @@ def _bili_space(mid, cfg, page=1, limit=30, order="pubdate", keyword="",
     }
 
 
-DOUYIN_HINT = ("抖音主页接口有反爬校验：先在「账号」面板刷新抖音 Cookie 再试；"
+DOUYIN_HINT = ("抖音主页没列出来：可能是风控校验没过，等几秒再点「查找」重试；"
+               "还不行就到「账号」面板刷新一下抖音 Cookie。"
                "也可以把主页里批量复制的作品链接直接粘到「链接下载」页")
+_DY_NEED_LOGIN = ("抖音主页列作品需要登录：点右上角「设置」→「账号」登录抖音（或刷新抖音 Cookie），"
+                  "再点「查找」。也可以把作品链接直接粘到「链接下载」页")
 XHS_HINT = ("小红书主页接口需要登录签名：先在「账号」面板刷新小红书 Cookie 再试；"
             "也可以把笔记链接批量粘到「链接下载」页")
 
+# 抖音 web 端「主页作品列表」接口：旧版 iesdouyin v2 接口已经返回 shark_fail，
+# 新版要带 a_bogus 签名 + uifid / verifyFp / fp 参数 + 登录态 Cookie 才能过网关。
+_DY_API = "https://www.douyin.com/aweme/v1/web/aweme/post/"
+_DY_PARAMS = (
+    ("device_platform", "webapp"), ("aid", "6383"), ("channel", "channel_pc_web"),
+    ("pc_client_type", "1"), ("version_code", "190500"), ("version_name", "19.5.0"),
+    ("cookie_enabled", "true"), ("browser_language", "zh-CN"),
+    ("browser_platform", "Win32"), ("browser_name", "Edge"),
+    ("browser_online", "true"), ("engine_name", "Blink"),
+    ("os_name", "Windows"), ("os_version", "10"), ("platform", "PC"),
+    ("screen_width", "1920"), ("screen_height", "1080"),
+)
 
-def _douyin_user(sec_uid, cfg, cursor="0", limit=20):
-    url = ("https://www.iesdouyin.com/web/api/v2/aweme/post/"
-           "?sec_uid=%s&count=%d&max_cursor=%s"
-           % (urllib.parse.quote(sec_uid), limit, urllib.parse.quote(str(cursor or "0"))))
-    req = urllib.request.Request(url, headers={
-        "User-Agent": UA,
-        "Referer": "https://www.douyin.com/user/" + sec_uid,
-        "Accept": "application/json, text/plain, */*",
-    })
+
+def _is_douyin_host(h):
+    h = (h or "").lower()
+    return (h == "douyin.com" or h.endswith(".douyin.com")
+            or h == "iesdouyin.com" or h.endswith(".iesdouyin.com"))
+
+
+def _douyin_cookie(cfg):
+    """读抖音 Cookie 文件 → (name -> value, 原始 Cookie 头, 是否已登录)。"""
+    ck = _cookie_file("douyin", cfg)
+    pairs, parts = {}, []
+    if os.path.isfile(ck):
+        cj = None
+        try:
+            cj = http.cookiejar.MozillaCookieJar(ck)
+            cj.load(ignore_discard=True, ignore_expires=True)
+        except Exception:
+            cj = None
+        if cj is not None:
+            for c in cj:
+                pairs[c.name] = c.value
+                parts.append("%s=%s" % (c.name, c.value))
+        else:
+            # 兜底：按 Netscape 行硬拆（文件头被手改过时 MozillaCookieJar 会整份拒收）
+            try:
+                with open(ck, encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line or (line.startswith("#") and "HttpOnly" not in line):
+                            continue
+                        if line.startswith("#HttpOnly_"):
+                            line = line[10:]
+                        cols = line.split("\t")
+                        if len(cols) >= 7 and cols[5]:
+                            pairs[cols[5]] = cols[6]
+                            parts.append("%s=%s" % (cols[5], cols[6]))
+            except Exception:
+                pass
+    logged = any(pairs.get(k) for k in ("sessionid", "sessionid_ss", "sid_tt"))
+    return pairs, "; ".join(parts), bool(pairs) and logged
+
+
+def _https_get_raw(url, headers, proxy="", timeout=15):
+    """按原样大小写发 GET。
+
+    urllib 会把请求头名字改成 Uifid / X-Tt-Argus / User-Agent→User-agent 这种首字母大写，
+    而抖音网关对头名大小写敏感：名字一变就回 403「Signature Not Found」。
+    所以这条路直接走 http.client，头名、头顺序都原样发出去。
+    """
+    u = urllib.parse.urlsplit(url)
+    path = u.path + ("?" + u.query if u.query else "")
+    ctx = ssl.create_default_context()
+    conn = None
+    proxy = (proxy or "").strip()
     try:
-        with _opener("douyin", cfg).open(req, timeout=10) as r:
-            raw = r.read()
+        if proxy:
+            pu = urllib.parse.urlsplit(proxy if "://" in proxy else "http://" + proxy)
+            conn = http.client.HTTPSConnection(pu.hostname, pu.port or 80,
+                                               timeout=timeout, context=ctx)
+            conn.set_tunnel(u.hostname, u.port or 443)
+        else:
+            conn = http.client.HTTPSConnection(u.hostname, u.port or 443,
+                                               timeout=timeout, context=ctx)
+        conn.putrequest("GET", path, skip_accept_encoding=True)
+        for k, v in (headers or {}).items():
+            conn.putheader(k, v)
+        conn.putheader("Connection", "close")
+        conn.endheaders()
+        r = conn.getresponse()
+        body = r.read()
+        return r.status, body
+    finally:
+        try:
+            if conn is not None:
+                conn.close()
+        except Exception:
+            pass
+
+
+def _douyin_user(sec_uid, cfg, cursor="0", limit=18):
+    """列抖音主页作品。要登录态（Cookie 里带 sessionid / sid_tt）才能过风控。"""
+    pairs, raw_cookie, logged = _douyin_cookie(cfg)
+    if not logged:
+        raise RuntimeError(_DY_NEED_LOGIN)
+    try:
+        import douyin_sign
+        sig = douyin_sign.generate_abogus  # 纯 Python a_bogus，见 douyin_sign.py
+    except Exception:
+        raise RuntimeError(DOUYIN_HINT)
+    try:
+        count = max(10, min(20, int(limit or 18)))
+    except (TypeError, ValueError):
+        count = 18
+    uifid = pairs.get("UIFID") or pairs.get("UIFID_TEMP") or ""
+    fp = pairs.get("s_v_web_id") or ""
+    params = list(_DY_PARAMS) + [
+        ("sec_user_id", sec_uid), ("max_cursor", str(cursor or "0")), ("count", str(count)),
+        ("locate_query", "false"), ("show_live_replay_strategy", "1"),
+        ("need_time_list", "1"), ("time_list_query", "0"), ("whale_cut_token", ""),
+        ("cut_version", "1"), ("publish_video_strategy_type", "2"),
+    ]
+    if uifid:
+        params.append(("uifid", uifid))
+    if fp:
+        params.append(("verifyFp", fp))
+        params.append(("fp", fp))
+    qs = urllib.parse.urlencode(params)
+    sign_url = _DY_API + "?" + qs
+    try:
+        a_bogus = sig(sign_url, user_agent=UA_DY)
+    except Exception:
+        a_bogus = ""
+    url = sign_url + (("&a_bogus=" + urllib.parse.quote(a_bogus, safe="")) if a_bogus else "")
+    headers = {
+        "User-Agent": UA_DY,
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Referer": "https://www.douyin.com/user/%s?" % sec_uid,
+        "Origin": "https://www.douyin.com",
+        "Sec-Fetch-Site": "same-site",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Dest": "empty",
+        "Cookie": raw_cookie,
+        "x-tt-argus": "1",
+    }
+    if uifid:
+        headers["uifid"] = uifid
+    proxy = str((cfg or {}).get("proxy") or "").strip()
+    try:
+        status, raw = _https_get_raw(url, headers, proxy)
+    except Exception:
+        raise RuntimeError(DOUYIN_HINT)
+    if status != 200:
+        raise RuntimeError(DOUYIN_HINT)
+    try:
         d = json.loads(raw.decode("utf-8", "ignore"))
     except Exception:
         raise RuntimeError(DOUYIN_HINT)
+    if not isinstance(d, dict):
+        raise RuntimeError(DOUYIN_HINT)
     awemes = d.get("aweme_list") or []
-    if not awemes:
+    if not awemes and d.get("status_code") not in (0, None):
         raise RuntimeError(DOUYIN_HINT)
     items = []
     for a in awemes:
+        if not isinstance(a, dict):
+            continue
         aid = str(a.get("aweme_id") or "")
         if not aid:
             continue
+        video = a.get("video") or {}
         cover = ""
+        for key in ("cover", "origin_cover", "dynamic_cover"):
+            try:
+                urls = (video.get(key) or {}).get("url_list") or [""]
+                if urls and urls[0]:
+                    cover = urls[0]
+                    break
+            except Exception:
+                continue
+        if not cover:
+            try:
+                imgs = a.get("images") or []
+                cover = ((imgs[0] or {}).get("url_list") or [""])[0] if imgs else ""
+            except Exception:
+                cover = ""
+        is_note = bool(a.get("images")) or int(a.get("aweme_type") or 0) in (68, 150)
         try:
-            cover = (a.get("video") or {}).get("cover") or {}
-            cover = (cover.get("url_list") or [""])[0]
-        except Exception:
-            pass
+            duration = int(video.get("duration") or 0) // 1000
+        except (TypeError, ValueError):
+            duration = 0
         items.append({
             "id": "douyin:" + aid,
-            "url": "https://www.douyin.com/video/" + aid,
+            "url": ("https://www.douyin.com/note/" if is_note else "https://www.douyin.com/video/") + aid,
             "title": str(a.get("desc") or "作品 " + aid),
             "author": str((a.get("author") or {}).get("nickname") or ""),
             "cover": _https(cover),
             "thumb": _https(cover),
-            "duration": int((a.get("video") or {}).get("duration") or 0) // 1000,
+            "duration": duration,
             "date": _fmt_date(a.get("create_time")),
             "platform": "douyin",
         })
-    has_more = bool(d.get("has_more"))
-    author0 = awemes[0].get("author") or {}
-    av = (author0.get("avatar_larger") or {}).get("url_list") or []
+    has_more = bool(d.get("has_more")) and bool(items)
+    author0 = (awemes[0].get("author") or {}) if awemes else {}
+    avatar = ""
+    for key in ("avatar_larger", "avatar_medium", "avatar_thumb"):
+        try:
+            lst = (author0.get(key) or {}).get("url_list") or []
+            if lst and lst[0]:
+                avatar = lst[0]
+                break
+        except Exception:
+            continue
     return {
         "ok": True, "mode": "videos",
         "creator": {
@@ -538,11 +715,113 @@ def _douyin_user(sec_uid, cfg, cursor="0", limit=20):
             "platform_name": "抖音",
             "name": str(author0.get("nickname") or "抖音创作者"),
             "url": "https://www.douyin.com/user/" + sec_uid,
-            "avatar": _https(av[0] if av else ""),
+            "avatar": _https(avatar),
         },
         "items": items, "total": 0, "has_more": has_more,
         "next": str(d.get("max_cursor") or "") if has_more else "",
     }
+
+
+def _douyin_sec_from_url(url):
+    """从主页地址里取 sec_uid（/user/…、/share/user/…、?sec_uid=… 都认）。"""
+    try:
+        u = urllib.parse.urlsplit(url)
+    except Exception:
+        return ""
+    p, q = u.path or "", u.query or ""
+    m = (re.search(r"/(?:share/)?user/(MS4wLjAB[\w-]+)", p)
+         or re.search(r"/(?:share/)?user/([\w-]{20,})", p)
+         or re.search(r"(?:^|&)sec_uid=([^&]+)", q)
+         or re.search(r"(?:^|&)sec_user_id=([^&]+)", q))
+    if not m:
+        return ""
+    val = urllib.parse.unquote(m.group(1))
+    return val if val.startswith("MS4wLjAB") else ""
+
+
+def _douyin_aid_from_url(url):
+    """从单条作品地址里取作品 ID（/video/、/note/、/share/video/、modal_id= 都认）。"""
+    try:
+        u = urllib.parse.urlsplit(url)
+    except Exception:
+        return ""
+    s = (u.path or "") + ("?" + u.query if u.query else "")
+    m = (re.search(r"/(?:video|note|slides)/(\d{5,})", s)
+         or re.search(r"(?:modal_id|aweme_id|group_id)=(\d{5,})", s))
+    return m.group(1) if m else ""
+
+
+# 各家 App「分享」出来的短链域名：先跟一次重定向才知道到底是主页还是单条作品
+_SHORT_PIDS = (
+    ("v.douyin.com", "douyin"),
+    ("v.kuaishou.com", "kuaishou"),
+    ("xhslink.com", "xiaohongshu"),
+    ("xhslink.cn", "xiaohongshu"),
+    ("b23.tv", "bilibili"),
+    ("t.cn", "weibo"),
+)
+
+
+def _short_pid(h):
+    h = (h or "").lower()
+    for dom, pid in _SHORT_PIDS:
+        if h == dom or h.endswith("." + dom):
+            return pid
+    return ""
+
+
+def _expand_short(url, cfg):
+    """短链跟一次重定向拿真实地址；跟不动就原样返回（别把原链接弄丢）。"""
+    h = (urllib.parse.urlsplit(url).hostname or "").lower()
+    pid = _short_pid(h)
+    if not pid:
+        return url
+    try:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": core.UA_PC,
+            "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
+            "Accept-Language": "zh-CN,zh;q=0.9",
+        })
+        with _opener(pid, cfg).open(req, timeout=10) as r:
+            final = r.geturl()
+            try:
+                r.read(2048)        # 让连接正常收尾，别把 body 全拉下来
+            except Exception:
+                pass
+        if final and final.startswith("http") and final != url:
+            return final
+    except Exception:
+        pass
+    return url
+
+
+def _douyin_author_sec_uid(work_url, cfg):
+    """单条作品链接 → 作者 sec_uid（走公开分享页 SSR，不需要登录）。"""
+    try:
+        _aid, item = core._douyin_item(work_url)
+    except Exception:
+        return ""
+    if not isinstance(item, dict):
+        return ""
+    return str((item.get("author") or {}).get("sec_uid") or "")
+
+
+def _douyin_creator(url, cfg, cursor="0", limit=18):
+    """抖音：主页 / 分享短链 / 分享文案 / 单条作品 → 这个号的作品列表。"""
+    sec = _douyin_sec_from_url(url)
+    if not sec:
+        aid = _douyin_aid_from_url(url)
+        if aid:
+            sec = _douyin_author_sec_uid(url, cfg)
+            if not sec:
+                raise RuntimeError(
+                    "这条抖音作品没查到作者。想按主页批量下载：进 TA 的主页 → 点「分享」→ 复制链接，"
+                    "整段分享文案直接粘过来就行；只下这一条就粘到「链接下载」页")
+        if not sec:
+            raise RuntimeError(
+                "这不是抖音主页链接：在抖音里进 TA 的主页 → 点「分享」→ 复制链接，"
+                "整段分享文案或 v.douyin.com/… 短链直接粘过来就行")
+    return _douyin_user(sec, cfg, cursor, limit)
 
 
 def _xhs_user(uid, cfg, cursor="", limit=30):
@@ -682,14 +961,18 @@ def is_creator_url(url):
     u = str(url or "")
     if not u.startswith(("http://", "https://")):
         return False
-    h = (urllib.parse.urlsplit(u).hostname or "").lower()
-    p = urllib.parse.urlsplit(u).path
+    us = urllib.parse.urlsplit(u)
+    h = (us.hostname or "").lower()
+    p = us.path or ""
     if "bilibili.com" in h:
         return bool(re.search(r"^/space/\d+", p) or re.search(r"^/\d+(?:/video)?/?$", p)
                     or re.search(r"/lists/\d+", p)
                     or "/favlist" in p or "/channel/collectiondetail" in p
                     or "/playlist" in p)
-    if "douyin.com" in h:
+    if _is_douyin_host(h):
+        # v.douyin.com 是 App 分享短链：跟一次重定向才知道是主页还是单条作品，先当候选
+        if _short_pid(h) or "/share/user/" in p:
+            return True
         return bool(re.search(r"^/user/[\w-]+", p) or "/collection/" in p or "/mix/" in p)
     if "xiaohongshu.com" in h:
         return "/user/profile/" in p
@@ -710,6 +993,69 @@ def is_creator_url(url):
     return False
 
 
+def classify(url, cfg=None):
+    """短链 / 任意链接归类：跟一次重定向后告诉前端这是「主页 / 合集」还是「单条作品」。
+
+    主输入框粘贴短链时先问一下这里：是主页就跳「合集 / 主页」，
+    是单条作品就照常进下载队列，用户不用自己判断这条短链到底是哪种。
+    """
+    cfg = cfg or {}
+    raw = str(url or "").strip()
+    if not raw.startswith(("http://", "https://")):
+        return {"ok": False, "kind": "unknown", "error": "链接不完整"}
+    final = _expand_short(raw, cfg)
+    us = urllib.parse.urlsplit(final)
+    h = (us.hostname or "").lower()
+    p = us.path or ""
+    kind = "unknown"
+    if _is_douyin_host(h):
+        if _douyin_sec_from_url(final):
+            kind = "creator"
+        elif _douyin_aid_from_url(final):
+            kind = "work"
+    elif "bilibili.com" in h:
+        if re.search(r"^/space/\d+", p) or re.search(r"/lists/\d+", p) or "/favlist" in p:
+            kind = "creator"
+        elif re.search(r"/video/BV\w+", p) or re.search(r"^/video/av\d+", p):
+            kind = "work"
+    elif "xiaohongshu.com" in h:
+        if "/user/profile/" in p:
+            kind = "creator"
+        elif "/explore/" in p or "/discovery/item/" in p:
+            kind = "work"
+    elif "kuaishou.com" in h:
+        if "/profile/" in p:
+            kind = "creator"
+        elif "/short-video/" in p or "/photo/" in p:
+            kind = "work"
+    elif "weibo.com" in h or "weibo.cn" in h:
+        if re.search(r"^/u/\d+", p):
+            kind = "creator"
+        elif "/detail/" in p or re.search(r"^/\d+/[A-Za-z0-9]+", p):
+            kind = "work"
+    if kind == "unknown" and not _short_pid(h) and is_creator_url(final):
+        kind = "creator"
+    return {"ok": True, "kind": kind, "url": final}
+
+
+def _looks_like_link(q):
+    """像链接但 find_urls 没抽出来（多半是复制断了 / 域名不认识）。"""
+    if re.search(r"https?://\S+", q, re.I):
+        return True
+    return bool(re.search(r"[A-Za-z0-9-]+\.[A-Za-z]{2,}/\S*", q))
+
+
+def _single_work_msg(final_url, h, p):
+    """短链跟完发现是单条作品时，给一句人话而不是一句看不懂的 yt-dlp 报错。"""
+    if "bilibili.com" in h and re.search(r"/video/(?:BV|av)\w+", p, re.I):
+        return "这是单条视频链接，直接粘到「链接下载」页就能下；想按主页批量下载，贴 UP 主的主页或合集链接"
+    if "xiaohongshu.com" in h and ("/explore/" in p or "/discovery/item/" in p):
+        return "这是单条笔记链接，直接粘到「链接下载」页就能下；想按主页批量下载，贴博主的主页链接"
+    if "kuaishou.com" in h or "chenzhongtech.com" in h:
+        return "快手主页列作品暂时不支持，贴单条作品链接到「链接下载」页就能下"
+    return ""
+
+
 def resolve(query, cfg=None, cursor="", limit=30, order="pubdate", keyword="",
             refresh=False, name_hint=""):
     """入口：URL -> 直接列作品；名字 -> 返回候选创作者。"""
@@ -726,40 +1072,54 @@ def resolve(query, cfg=None, cursor="", limit=30, order="pubdate", keyword="",
     except (TypeError, ValueError):
         page = 1
 
-    urls = core.find_urls(q) if "http" in q.lower() else []
+    urls = core.find_urls(q) if ("http" in q.lower() or "." in q) else []
     if not urls:
+        if _looks_like_link(q):
+            return {"ok": False, "mode": "videos", "items": [],
+                    "error": ("没认出这个链接：复制的时候可能断了。"
+                              "重新复制完整的分享链接（整段分享文案直接粘过来也行）再试")}
         return search_creators(q, cfg)
 
     url = urls[0]
-    key = (url, page, limit, order, keyword)
+    key = (url, str(cursor or ""), limit, order, keyword, name_hint)
     if not refresh:
         with _cache_lock:
             hit = _page_cache.get(key)
         if hit and time.time() - hit[0] < CACHE_TTL:
             return hit[1]
 
-    h = (urllib.parse.urlsplit(url).hostname or "").lower()
-    p = urllib.parse.urlsplit(url).path
     try:
-        if "bilibili.com" in h:
+        # 各家 App 的分享短链（v.douyin.com / xhslink / b23.tv …）先跟到真实地址
+        url = _expand_short(url, cfg)
+        h = (urllib.parse.urlsplit(url).hostname or "").lower()
+        p = urllib.parse.urlsplit(url).path
+        if _is_douyin_host(h):
+            r = _douyin_creator(url, cfg, cursor, limit)
+        elif "bilibili.com" in h:
             m = re.search(r"(?:^|/)space/(\d+)", p) or re.search(r"^/(\d+)(?:/video)?/?$", p)
             if m and not re.search(r"/lists/\d+", p):
                 r = _bili_space(m.group(1), cfg, page, limit, order, keyword,
                                 name_hint=name_hint)
+            elif re.search(r"/video/(?:BV|av)\w+", p, re.I):
+                raise RuntimeError(_single_work_msg(url, h, p))
             else:
                 r = _ytdlp_flat(url, cfg, page, limit)
-        elif "douyin.com" in h or "iesdouyin.com" in h:
-            m = re.search(r"/user/(MS4wLjAB[\w-]+)", url)
-            if not m:
-                raise RuntimeError("这不是抖音主页链接，请贴 www.douyin.com/user/... 形式的地址")
-            r = _douyin_user(m.group(1), cfg, cursor, limit)
         elif "xiaohongshu.com" in h:
-            m = re.search(r"/user/profile/([\w-]+)", url)
-            if not m:
-                raise RuntimeError("这不是小红书主页链接，请贴 .../user/profile/... 形式的地址")
-            r = _xhs_user(m.group(1), cfg, cursor, limit)
-        elif "kuaishou.com" in h and "/profile/" in p:
-            raise RuntimeError("快手主页列作品需要登录态，暂时支持贴具体作品链接批量下载")
+            m = re.search(r"/user/profile/([\w-]+)", p)
+            if m:
+                r = _xhs_user(m.group(1), cfg, cursor, limit)
+            elif "/explore/" in p or "/discovery/item/" in p:
+                raise RuntimeError(_single_work_msg(url, h, p))
+            else:
+                raise RuntimeError("这不是小红书主页链接：在博主主页点右上角「分享」→「复制链接」，"
+                                   "把整段分享文案粘过来就行")
+        elif "xhslink.com" in h or "xhslink.cn" in h:
+            # 短链没跟动（断网 / 被拦）：至少说清楚怎么办
+            raise RuntimeError("这条小红书短链没展开成功，检查网络后再试；"
+                               "或者在 App 里复制博主的整段主页分享文案粘过来")
+        elif "kuaishou.com" in h:
+            raise RuntimeError(_single_work_msg(url, h, p) if "/profile/" not in p
+                               else "快手主页列作品需要登录态，暂时支持贴具体作品链接批量下载")
         elif "hongguoduanju.com" in h:
             import hongguo
             r = hongguo.resolve_series(url, page, limit)

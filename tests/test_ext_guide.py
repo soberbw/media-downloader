@@ -94,13 +94,15 @@ tmp = tempfile.mkdtemp(prefix="extguide_")
 real_ext, real_popen, real_platform = login.EXT_DIR, login.subprocess.Popen, sys.platform
 real_copy = login.copy_to_clipboard
 real_native = login._win_show_in_folder
+real_openb = login._open_browser_window
 saved_noopen = os.environ.pop("VDL_NO_OPEN", None)
-calls, copied = [], []
+calls, copied, opened = [], [], []
 try:
     login.EXT_DIR = tmp
     login._win_show_in_folder = lambda t: False      # 这里测命令行兜底分支
     login.subprocess.Popen = lambda args, *a, **k: calls.append(args if isinstance(args, str) else list(args))
     login.copy_to_clipboard = lambda t: (copied.append(t), True)[1]
+    login._open_browser_window = lambda: (opened.append(1), True)[1]
 
     sys.platform = "win32"
     okw, _ = login.open_ext_dir()
@@ -149,16 +151,109 @@ try:
     n = len(calls)
     okq, _ = login.setup_ext()
     check(okq and len(calls) == n, "测试环境下不会真弹文件管理器")
+
+    # 3 步引导里的单步动作：url = 复制扩展页地址 + 开浏览器新窗口
+    os.environ.pop("VDL_NO_OPEN", None)
+    copied.clear()
+    opened.clear()
+    oku, msgu = login.setup_ext("url")
+    check(oku and copied and copied[-1] == "chrome://extensions",
+          "step=url：复制的是 chrome://extensions")
+    check("扩展页地址已复制" in msgu and "Ctrl+V" in msgu and "回车" in msgu,
+          "step=url：说清地址已复制，粘贴回车就到")
+    check(len(opened) == 1, "step=url：顺手打开浏览器新窗口，省得用户自己切")
+    okd, msgd = login.setup_ext("dir")
+    check(okd and copied and os.path.normpath(copied[-1]) == os.path.normpath(tmp),
+          "step=dir：只复制扩展文件夹路径，不动文件管理器")
+    check("加载已解压" in msgd and "粘贴" in msgd, "step=dir：说清粘在哪个弹窗里")
+    okshow, msgshow = login.setup_ext("show")
+    check(okshow and "已选中扩展文件夹" in msgshow, "step=show：在文件夹里选中扩展目录")
+    login._open_browser_window = lambda: False
+    oku2, msgu2 = login.setup_ext("url")
+    check(oku2 and "切到浏览器" in msgu2, "开不了浏览器窗口时不假称开了，改说「切到浏览器」")
+
+    # 打开浏览器新窗口：只对 Chromium 系默认浏览器做，VDL_NO_OPEN 时不动
+    login._open_browser_window = real_openb           # 换回真实现
+    real_db = login.default_browser
+    login.default_browser = lambda: {"exe": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+                                     "chromium": True}
+    os.environ["VDL_NO_OPEN"] = "1"
+    check(login._open_browser_window() is True, "VDL_NO_OPEN 下不真弹窗、仍报成功")
+    login.default_browser = lambda: {"exe": "/usr/bin/firefox", "chromium": False}
+    os.environ.pop("VDL_NO_OPEN", None)
+    check(login._open_browser_window() is False, "默认浏览器不是 Chromium 时就不开")
+    login.default_browser = real_db
 finally:
     login.EXT_DIR, login.subprocess.Popen = real_ext, real_popen
     login._win_show_in_folder = real_native
     login.copy_to_clipboard = real_copy
+    login._open_browser_window = real_openb
     sys.platform = real_platform
     if saved_noopen is None:
         os.environ.pop("VDL_NO_OPEN", None)
     else:
         os.environ["VDL_NO_OPEN"] = saved_noopen
     shutil.rmtree(tmp, ignore_errors=True)
+
+log("=== 2b. 首页横幅 + 3 步引导弹窗（提醒明显点） ===")
+banner = html[html.index('id="extBanner"'):html.index('class="tabs"')]
+check('id="extBanner"' in html and 'class="ext-banner"' in html,
+      "首页顶部有「还没装小助手」的横幅")
+check("一键安装" in banner and 'id="ebGo"' in banner,
+      "横幅上直接有一键安装按钮")
+check("还差一步" in banner and "只需一次" in banner,
+      "横幅一句话说清：只差这一步、装一次就好")
+check('id="ebX"' in banner and "先不装" in banner,
+      "可以先不装（本次会话隐藏，不打扰）")
+check('id="setDot"' in html and "设置" in html[:html.index('id="setDot"')][-200:],
+      "设置按钮上带提醒红点，横幅关了也还能看见")
+check(".ext-banner[hidden] { display: none; }" in css
+      and ".icon-btn .dot[hidden] { display: none; }" in css,
+      "横幅 / 红点靠 hidden 能真的藏住（不被 flex/宽度样式吃掉）")
+gstart = html.index('id="extGuide"')
+guide = html[gstart:html.index('class="toast"')]
+check(guide.count("egs-row") == 3, "引导弹窗是 3 步：开扩展页 → 开发者模式 → 加载已解压")
+for _id in ("egUrl", "egDir", "egShow", "egDone", "egOk", "egWait", "closeGuide"):
+    check('id="%s"' % _id in guide, "引导弹窗有 #%s" % _id)
+check("复制扩展页地址并打开浏览器" in guide and "复制扩展文件夹路径" in guide,
+      "每步都有能一键完成的按钮，少让用户敲路径")
+check("自动变成「已连接」" in guide and "不用再点别的" in guide,
+      "底部说清装好会自动认出来，不用手动点确认")
+check("加载已解压的扩展程序" in guide and "开发者模式" in guide,
+      "步骤里连按钮 / 开关的准确名字都给了")
+check(".egs-card" in css and ".ext-banner" in css and ".icon-btn .dot" in css,
+      "横幅 / 红点 / 引导弹窗样式都在")
+check("#extGuide" in js, "前端接上了引导弹窗")
+check("closeAllDrawers(true)" in js and '"#tipDrawer", "#extGuide"' in js,
+      "#extGuide 进统一的打开 / 关闭 / 点遮罩关闭流程")
+check("EXT_HIDE_KEY" in js and "sessionStorage" in js,
+      "「先不装」只在本次会话隐藏，下次打开还会提醒")
+check("extBannerReady" in js and "2500" in js,
+      "横幅等 2.5 秒再出现：装过的人不会被误闪一下")
+check("renderExtBanner" in js and "syncExtGuide" in js and "openExtGuide" in js,
+      "横幅 / 引导弹窗的状态函数都在")
+check('msg.type === "apphello"' in read("browser-extension/background.js"),
+      "扩展后台收到软件界面的招呼就立刻探活")
+
+log("=== 2c. 扩展探活刷新「最近见过」 ===")
+real_rep = dict(login._EXT_REPORT)
+real_seen = dict(login._EXT_SEEN_SAVED)
+real_save = login._save_ext_report
+try:
+    login._save_ext_report = lambda: None            # 不碰真实的数据文件
+    login._EXT_REPORT.update(version="1.2.11", platforms=[], at=0)
+    login._EXT_SEEN_SAVED["at"] = 0
+    login.note_ext_seen()
+    check(login._EXT_REPORT["at"] > 0, "探活一次就刷新 last seen")
+    info = login.extension_info()
+    check(info["known"] is True and info["seen_at"] == login._EXT_REPORT["at"],
+          "extension_info().known 立刻变真：首页横幅不冤枉装过的老用户")
+finally:
+    login._EXT_REPORT.clear()
+    login._EXT_REPORT.update(real_rep)
+    login._EXT_SEEN_SAVED.clear()
+    login._EXT_SEEN_SAVED.update(real_seen)
+    login._save_ext_report = real_save
 
 log("=== 3. 扩展本体没被动过 ===")
 import json  # noqa: E402

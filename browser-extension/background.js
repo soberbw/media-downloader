@@ -9,7 +9,7 @@
  * 服务端口在 8765~8785 里挑，实际在跑的那个会记下来，下次先试它。
  */
 
-const EXT_VERSION = "1.2.10";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
+const EXT_VERSION = "1.2.11";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
 const MY_VERSION = (typeof chrome !== "undefined" && chrome.runtime &&
                     chrome.runtime.getManifest && chrome.runtime.getManifest().version)
                    || EXT_VERSION;
@@ -93,17 +93,29 @@ async function checkUpdate() {
   const port = await findPort();
   if (!port) return;                       // 软件没开，等下次
 
-  let diskVer = "";
+  let diskVer = "", boot = "";
   try {
-    const r = await fetch(`http://127.0.0.1:${port}/api/ping`, {
+    const r = await fetch(`http://127.0.0.1:${port}/api/ping?ext=1`, {
       cache: "no-store"
     });
     if (r.ok) {
       const d = await r.json();
       diskVer = d && d.ext_version ? String(d.ext_version) : "";
+      boot = d && d.boot ? String(d.boot) : "";
     }
   } catch (e) {
     return;
+  }
+  // 软件重启过（boot 换了）：马上重新同步一次登录态，界面不用等 15 分钟的定时器
+  // 才认出小助手 —— 否则重启后首页会误以为「还没装」。
+  if (boot) {
+    try {
+      const sb = await chrome.storage.local.get("seenBoot");
+      if (sb.seenBoot !== boot) {
+        await chrome.storage.local.set({ seenBoot: boot });
+        if (await autoOn()) syncAll();
+      }
+    } catch (e) { /* 存不下就等定时同步 */ }
   }
   if (!diskVer || verCmp(diskVer, MY_VERSION) <= 0) {
     // 已经追上了（或没新版）：把上次试 reload 的记录清掉
@@ -695,6 +707,13 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg) return;
+  if (msg.type === "apphello") {
+    // 软件界面刚打开：立刻探一次（软件重启过会顺带触发重新同步登录态），
+    // 别让界面等 5 分钟的定时器才认出小助手还在。
+    lastCheckAt = 0;
+    checkUpdate().then(() => reply({ ok: true })).catch(() => reply({ ok: false }));
+    return true;
+  }
   if (msg.type === "sync") {
     syncAll().then(reply).catch(e => reply({ ok: false, msg: String(e) }));
     return true;                    // 保持异步通道

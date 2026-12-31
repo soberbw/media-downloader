@@ -41,8 +41,11 @@ import login as login_mod  # noqa: E402
 import picker  # noqa: E402
 import updater as updater_mod  # noqa: E402
 
-APP_VERSION = "1.24.37"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
+APP_VERSION = "1.24.38"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
 UPDATE_REPO = "soberbw/media-downloader"
+# 本次服务进程的随机标识：扩展探活（/api/ping）时发现它变了，就知道软件重启过，
+# 马上同步一次登录态，界面不用等 15 分钟的定时器才认出小助手
+BOOT_ID = "%d-%s" % (int(time.time()), secrets.token_hex(4))
 
 # 识曲上传的上限（base64 长度）。20MB 原文件约 27MB base64，够一段音频了。
 RECOGNIZE_MAX_B64 = 28 * 1024 * 1024
@@ -934,8 +937,13 @@ class Handler(BaseHTTPRequestHandler):
             # 顺带告诉扩展「磁盘上随包的扩展版本」。扩展在后台探活时一比对，
             # 发现磁盘比自己新就自动 reload，把软件更新的扩展捞进来 ——
             # 用户不用再手动去 chrome://extensions 点刷新。
-            self._json({"ok": True, "mode": MODE,
+            self._json({"ok": True, "mode": MODE, "boot": BOOT_ID,
                         "ext_version": login_mod.disk_extension_version()})
+            if "ext=1" in (urllib.parse.urlparse(self.path).query or ""):
+                try:
+                    login_mod.note_ext_seen()
+                except Exception:
+                    pass
         elif p == "/api/net":
             self._json(net_state())
         elif p == "/api/search/sources":
@@ -1110,6 +1118,16 @@ class Handler(BaseHTTPRequestHandler):
                      "mode": "videos", "items": []}
             self._json(r)
 
+        elif p == "/api/url/resolve":
+            # 主输入框粘到短链（v.douyin.com / xhslink / b23.tv …）先问一下：
+            # 跟完重定向是「主页 / 合集」就跳合集页，是「单条作品」就照常进下载队列
+            import creator as creator_mod
+            try:
+                r = creator_mod.classify(str(data.get("url") or ""), CFG)
+            except Exception as e:
+                r = {"ok": False, "kind": "unknown", "error": str(e)[:120]}
+            self._json(r)
+
         elif p == "/api/creator/download":
             # 把勾选的作品一次性入队，保留每条的标题 / 封面 / 作者
             items = data.get("items")
@@ -1272,8 +1290,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": ok, "msg": msg, "error": "" if ok else msg})
 
         elif p == "/api/login/setup_ext":
-            # 一个按钮把扩展文件夹选中；扩展页让用户自己从浏览器菜单点进去
-            ok, msg = login_mod.setup_ext()
+            # step: ""=老行为（选中文件夹+复制路径）/ "url"=复制扩展页地址并开浏览器新窗口 /
+            #       "dir"=只复制扩展文件夹路径 / "show"=在文件夹里选中
+            ok, msg = login_mod.setup_ext(str(data.get("step") or ""))
             self._json({"ok": ok, "msg": msg, "error": "" if ok else msg})
 
         elif p == "/api/login/cancel":

@@ -257,14 +257,27 @@ function renderDetected(urls) {
   box.appendChild(el);
   const home = urls.find(isCreatorHome);
   if (home) {
-    const hg = isHongguoUrl(home);
-    const jump = document.createElement("span");
-    jump.className = "pill quick";
-    jump.textContent = hg ? "展开全部剧集 →" : "展开主页全部作品 →";
-    jump.title = hg ? "切到「合集 / 主页」，列出这部剧的全部分集供勾选"
-      : "切到「合集 / 主页」，列出这个号的全部作品供勾选";
-    jump.onclick = () => openCreatorHome(home);
-    box.appendChild(jump);
+    const addJump = () => {
+      const hg = isHongguoUrl(home);
+      const jump = document.createElement("span");
+      jump.className = "pill quick";
+      jump.textContent = hg ? "展开全部剧集 →" : "展开主页全部作品 →";
+      jump.title = hg ? "切到「合集 / 主页」，列出这部剧的全部分集供勾选"
+        : "切到「合集 / 主页」，列出这个号的全部作品供勾选";
+      jump.onclick = () => openCreatorHome(home);
+      box.appendChild(jump);
+    };
+    if (isShortLink(home)) {
+      // 分享短链分不清主页还是单条作品：问一次后端，是主页才给「展开全部作品」，
+      // 单条作品就安静地走正常下载，别把只想下这一条的人带去主页
+      const seq = (renderDetected.seq = (renderDetected.seq || 0) + 1);
+      urlKind(home).then((k) => {
+        if (seq !== renderDetected.seq || k !== "creator") return;
+        addJump();
+      });
+    } else {
+      addJump();
+    }
   }
 }
 
@@ -276,6 +289,24 @@ function isHongguoUrl(url) {
   } catch (e) { return false; }
 }
 
+/* 各家 App 的「分享」出来的短链：光看地址分不清是主页还是单条作品，
+   要后端跟一次重定向才知道（v.douyin.com/NGbgfya/ 是主页，旁边的视频是另一串码） */
+const SHORT_LINK_HOSTS = ["v.douyin.com", "v.kuaishou.com", "xhslink.com", "xhslink.cn", "b23.tv", "t.cn"];
+function isShortLink(url) {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return SHORT_LINK_HOSTS.some((d) => h === d || h.endsWith("." + d));
+  } catch (e) { return false; }
+}
+
+/* 短链是主页/合集还是单条作品：问后端（它跟一次重定向）；问不到就当不知道 */
+async function urlKind(url) {
+  try {
+    const r = await post("/api/url/resolve", { url });
+    return r && r.ok ? (r.kind || "unknown") : "unknown";
+  } catch (e) { return "unknown"; }
+}
+
 function isCreatorHome(url) {
   let u;
   try { u = new URL(url); } catch (e) { return false; }
@@ -284,7 +315,13 @@ function isCreatorHome(url) {
     return /^\/space\/\d+/.test(p) || /^\/\d+(?:\/video)?\/?$/.test(p)
       || /\/lists\/\d+/.test(p) || p.includes("/favlist");
   }
-  if (h.endsWith("douyin.com")) return /^\/user\/MS4wLjAB/.test(p);
+  if (h.endsWith("douyin.com")) {
+    // v.douyin.com 是 App 分享短链（主页分享和作品分享都长这样）：先当候选，
+    // 是否真的跳合集页由 submitBlocks 让后端跟一次重定向来定
+    if (h === "v.douyin.com") return true;
+    return /^\/user\/MS4wLjAB/.test(p);
+  }
+  if (h.endsWith("iesdouyin.com")) return /^\/(?:share\/)?user\/[^/]+/.test(p);
   if (h.endsWith("xiaohongshu.com")) return p.includes("/user/profile/");
   if (h.endsWith("youtube.com")) return /^\/(@|channel\/|c\/|playlist)/.test(p);
   if (h.endsWith("weibo.com")) return /^\/u\/\d+/.test(p);
@@ -1089,9 +1126,15 @@ async function warnOverseas(urls) {
 async function submitBlocks(blocks, localUrls) {
   // 贴的是创作者主页 / 合集链接：直接切到「合集 / 主页」列作品，别报「不是单个视频」
   const pasted = (blocks || []).flatMap((b) => urlsIn(b.text || ""));
-  if (pasted.length === 1 && isCreatorHome(pasted[0])) {
-    openCreatorHome(pasted[0]);
-    return;
+  if (pasted.length === 1) {
+    const one = pasted[0];
+    if (isShortLink(one)) {
+      // App 分享短链先跟一次重定向：是主页就跳合集页，是单条作品就照常进下载队列
+      if (await urlKind(one) === "creator") { openCreatorHome(one); return; }
+    } else if (isCreatorHome(one)) {
+      openCreatorHome(one);
+      return;
+    }
   }
   // 请求正忙时保留手动粘贴的内容，下次可以直接提交。
   if (inflight > 0) {
@@ -1273,12 +1316,91 @@ let defaultBrowser = null;
 let extInfo = null;
 let lastLogged = null;
 
+/* 首页「还差一步」横幅 / 设置按钮红点 / 引导弹窗的状态。
+   扩展刚装会被浏览器注入页面并自报家门，所以打开页面先等 2.5 秒再决定要不要
+   催装 —— 不然装过的人每次开软件都会看到横幅闪一下。 */
+const EXT_HIDE_KEY = "vdlExtHide";
+let extBannerReady = false;
+let extBannerTimer = 0;
+let guideNoted = false;
+
+function extBannerCanShow() {
+  if (!extInfo || extInfo.synced || extInfo.known || extInfo.stale) return false;
+  try { if (sessionStorage.getItem(EXT_HIDE_KEY) === "1") return false; } catch (e) {}
+  return true;
+}
+
+function applyExtBanner() {
+  const show = extBannerCanShow() && extBannerReady;
+  const bar = $("#extBanner"), dot = $("#setDot");
+  if (bar) bar.hidden = !show;
+  if (dot) dot.hidden = !show;
+}
+
+function renderExtBanner() {
+  if (!extBannerCanShow()) {
+    if (extBannerTimer) { clearTimeout(extBannerTimer); extBannerTimer = 0; }
+    applyExtBanner();
+    return;
+  }
+  if (!extBannerReady && !extBannerTimer) {
+    extBannerTimer = setTimeout(() => {
+      extBannerTimer = 0;
+      extBannerReady = true;
+      applyExtBanner();
+      loadLogins(true);           // 再问一次，别让扩展刚上报就白等
+    }, 2500);
+  }
+  applyExtBanner();
+}
+
+/* 引导弹窗开着的时候，扩展一同步上就翻成「已连接」，过一会儿自己关掉 */
+function syncExtGuide() {
+  const g = $("#extGuide");
+  if (!g || !g.classList.contains("on")) { guideNoted = false; return; }
+  const synced = !!(extInfo && extInfo.synced);
+  const ok = $("#egOk"), wait = $("#egWait");
+  if (ok) ok.hidden = !synced;
+  if (wait) wait.hidden = synced;
+  if (synced && !guideNoted) {
+    guideNoted = true;
+    toast("小助手已连上，不用再点了");
+    setTimeout(() => {
+      const g2 = $("#extGuide");
+      if (g2 && g2.classList.contains("on") && extInfo && extInfo.synced) closeAllDrawers();
+    }, 1500);
+  }
+}
+
+function openExtGuide() {
+  const g = $("#extGuide");
+  if (!g) return;
+  guideNoted = false;
+  const synced = !!(extInfo && extInfo.synced);
+  const ok = $("#egOk"), wait = $("#egWait");
+  if (ok) ok.hidden = !synced;
+  if (wait) wait.hidden = synced;
+  showDrawer("#extGuide", "#closeGuide");
+  loadLogins(true);
+}
+
+async function extStep(step, btn) {
+  if (btn) btn.disabled = true;
+  let r = null;
+  try { r = await post("/api/login/setup_ext", { step }); } catch (e) {}
+  if (btn) btn.disabled = false;
+  if (!r || !r.ok) { toast((r && r.error) || "没成功，再点一次"); return; }
+  toast(r.msg || "好了", step === "show" ? 3200 : 7000);
+}
+
 async function loadLogins(force) {
   try {
     const r = await fetch("/api/login/state");
     const d = await r.json();
     defaultBrowser = d.default_browser || null;
     extInfo = d.extension || null;
+    renderExtBanner();
+    syncExtGuide();
     const list = d.sites || [];
     // 扩展把登录态送进来时，界面自己变「已登录」；再给一句人话确认，
     // 用户不用一直盯着面板等。
@@ -1716,7 +1838,7 @@ function siteIdOf(plat) {
 /* instant=true 用在「弹窗换弹窗」时：旧的直接消失，别和新弹窗在同一位置叠一下 */
 function closeAllDrawers(instant) {
   instant = instant === true;
-  ["#drawer", "#acctDrawer", "#histDrawer", "#cmsDrawer", "#tipDrawer"].forEach((s) => {
+  ["#drawer", "#acctDrawer", "#histDrawer", "#cmsDrawer", "#tipDrawer", "#extGuide"].forEach((s) => {
     const el = $(s);
     if (!el) return;
     el.inert = true;
@@ -1751,13 +1873,25 @@ $("#closeAcct").onclick = closeAllDrawers;
 $("#mask").onclick = closeAllDrawers;
 
 // 弹窗满屏铺着，点卡片外面的空白等于点遮罩，一样关掉
-["#drawer", "#acctDrawer", "#histDrawer", "#cmsDrawer", "#tipDrawer"].forEach((s) => {
+["#drawer", "#acctDrawer", "#histDrawer", "#cmsDrawer", "#tipDrawer", "#extGuide"].forEach((s) => {
   const el = $(s);
   if (!el) return;
   el.addEventListener("mousedown", (e) => {
     if (e.target === el) closeAllDrawers();
   });
 });
+
+// 首页横幅 / 安装引导弹窗
+if ($("#ebGo")) $("#ebGo").onclick = () => openExtGuide();
+if ($("#ebX")) $("#ebX").onclick = () => {
+  try { sessionStorage.setItem(EXT_HIDE_KEY, "1"); } catch (e) {}
+  applyExtBanner();
+};
+if ($("#closeGuide")) $("#closeGuide").onclick = closeAllDrawers;
+if ($("#egDone")) $("#egDone").onclick = closeAllDrawers;
+if ($("#egUrl")) $("#egUrl").onclick = () => extStep("url", $("#egUrl"));
+if ($("#egDir")) $("#egDir").onclick = () => extStep("dir", $("#egDir"));
+if ($("#egShow")) $("#egShow").onclick = () => extStep("show", $("#egShow"));
 
 /* 面板滚动条平时隐形，滚的时候才浮出来一会儿；上下还有内容时，边缘那一行
    用淡出收尾 —— 不然窗口一缩，底部就是半行字被硬切在按钮条上的那种断头。
@@ -2113,9 +2247,11 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) poll
 setFilter(taskFilter);
 // 更新检查交给后端（启动后几秒自己查，之后定期查）。前端只在设置里显示状态，
 // 不再自己发一次请求——两处都查等于把同一个 GitHub 接口打两遍。
-// 只有账号面板开着的时候才轮询登录态，设置面板不用每秒问
+// 只有账号面板 / 安装引导开着的时候才轮询登录态，其余时候（首页横幅已按状态显示）不用每秒问
 setInterval(() => {
-  if ($("#acctDrawer").classList.contains("on")) loadLogins();
+  const acct = $("#acctDrawer"), guide = $("#extGuide");
+  if ((acct && acct.classList.contains("on")) ||
+      (guide && guide.classList.contains("on"))) loadLogins();
 }, 1500);
 
 /* ================= 链接下载 / 搜歌 切换 ================= */
@@ -4727,6 +4863,8 @@ async function creatorResolve(q, cursor, append, refresh, nameHint) {
       cMode = ""; cItems = []; cCreators = []; cSel.clear(); cCreator = null;
     }
     if (hint) hint.textContent = r.error || "没列出来";
+    // 「要登录 / Cookie 失效」这类：顺手弹一条带「去登录」按钮的提示，别只留一行灰字
+    if (!append && loginTargetOf(r.error) !== null) toast(r.error, 6000);
     renderCreator();
     return;
   }
@@ -4813,6 +4951,19 @@ function initCreator() {
   q.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); run(false); }
   });
+  /* 粘上就查：链接、整段分享文案（抖音「长按复制…查看TA的更多作品」那种）直接开找，
+     不用再点一下「查找」。输入框里只留链接本身，整段话看着乱。 */
+  q.addEventListener("paste", (e) => {
+    const cd = e.clipboardData || window.clipboardData;
+    const text = cd ? cd.getData("text") : "";
+    if (!text) return;
+    const us = urlsIn(text);
+    if (!us.length) return;                // 不是链接：当普通文字粘（搜名字）
+    e.preventDefault();
+    q.value = text.trim() === us[0] ? text.trim() : us[0];
+    cKeyword = kw ? kw.value.trim() : "";
+    creatorResolve(q.value, "", false, false);
+  });
   if (kw) {
     kw.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && cMode === "videos" && /^https?:\/\//i.test(cQueryText)) {
@@ -4866,7 +5017,8 @@ function initCreator() {
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   const adv = $("#setAdv");
-  if (adv && !adv.hidden) { setPane(false); return; }
+  const setOn = $("#drawer") && $("#drawer").classList.contains("on");
+  if (setOn && adv && !adv.hidden) { setPane(false); return; }
   closeAllDrawers();
 });
 
@@ -4874,6 +5026,7 @@ applyTab(tabMode, true);
 initPreview();
 initRecognize();
 initCreator();
+loadLogins(true);          // 首屏就要知道自己有没有装小助手（首页横幅 / 设置红点）
 if (tabMode === "creator" && $("#cQuery").value.trim()) {
   creatorResolve($("#cQuery").value, "", false, false);
 }

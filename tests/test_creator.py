@@ -33,6 +33,8 @@ def test_is_creator_url():
         "https://www.bilibili.com/space/946974",
         "https://space.bilibili.com/946974/lists/1234",
         "https://www.douyin.com/user/MS4wLjABAAAAaCcBHb3Rhc4zxF8YkBOfHfLh6k-IWEK2l3Ne9xOXPnQ",
+        "https://www.iesdouyin.com/share/user/MS4wLjABAAAAaCcBHb3Rhc4zxF8YkBOfHfLh6k-IWEK2l3Ne9xOXPnQ?u_code=1",
+        "https://v.douyin.com/NGbgfya/",
         "https://www.xiaohongshu.com/user/profile/5f1234567890",
         "https://www.youtube.com/@MediaStorm",
         "https://www.youtube.com/playlist?list=PL123",
@@ -221,19 +223,167 @@ def test_search_creators_sort_and_route():
 
 
 def test_douyin_antibot_hint():
-    orig = creator._opener
+    orig_cookie, orig_get = creator._douyin_cookie, creator._https_get_raw
     try:
-        class Bad(object):
-            def open(self, req, timeout=10):
-                raise OSError("blocked")
-        creator._opener = lambda *a, **kw: Bad()
+        # 有登录 Cookie 但接口被风控：给「等几秒重试 / 刷新 Cookie / 粘到链接下载页」的人话提示
+        creator._douyin_cookie = lambda cfg: ({"sessionid": "x", "UIFID": "u"}, "sessionid=x", True)
+
+        def bad_get(url, headers, proxy="", timeout=15):
+            raise OSError("blocked")
+        creator._https_get_raw = bad_get
         r = creator.resolve(
             "https://www.douyin.com/user/MS4wLjABAAAAaCcBHb3Rhc4zxF8YkBOfHfLh6k-IWEK2l3Ne9xOXPnQ",
             {})
         assert not r["ok"]
         assert "Cookie" in r["error"] and "链接下载" in r["error"]
     finally:
-        creator._opener = orig
+        creator._douyin_cookie, creator._https_get_raw = orig_cookie, orig_get
+
+
+def test_douyin_need_login_hint():
+    orig_cookie = creator._douyin_cookie
+    try:
+        creator._douyin_cookie = lambda cfg: ({}, "", False)
+        r = creator.resolve("https://v.douyin.com/abc123/", {})
+        # 短链跟不到（断网/被拦）也应该是人话，不是一堆英文异常
+        assert not r["ok"] and r["error"]
+    finally:
+        creator._douyin_cookie = orig_cookie
+    # 真正走到 _douyin_user 时：没登录 → 明确说「要登录抖音」，前端据此挂「去登录」按钮
+    orig_expand = creator._expand_short
+    try:
+        creator._expand_short = lambda u, cfg: (
+            "https://www.douyin.com/user/MS4wLjABAAAAaCcBHb3Rhc4zxF8YkBOfHfLh6k-IWEK2l3Ne9xOXPnQ")
+        creator._douyin_cookie = lambda cfg: ({}, "", False)
+        r = creator.resolve("https://v.douyin.com/abc123/", {})
+        assert not r["ok"]
+        assert "登录" in r["error"] and "抖音" in r["error"] and "链接下载" in r["error"]
+    finally:
+        creator._douyin_cookie = orig_cookie
+        creator._expand_short = orig_expand
+
+
+def test_douyin_share_text_and_short_link():
+    """App「分享主页」整段文案 + v.douyin.com 短链：跟到 /share/user/<sec_uid> 后列作品。"""
+    import json as _json
+    orig = (creator._expand_short, creator._douyin_cookie, creator._https_get_raw)
+    sample = {
+        "status_code": 0, "has_more": 1, "max_cursor": 1745891415000,
+        "aweme_list": [
+            {"aweme_id": "6937877501389589794", "desc": "第一条视频", "create_time": 1615305600,
+             "aweme_type": 0, "author": {"nickname": "小号",
+                                          "avatar_larger": {"url_list": ["https://p3/a.jpg"]}},
+             "video": {"duration": 33123, "cover": {"url_list": ["https://p3/c1.jpg"]}}},
+            {"aweme_id": "7000000000000000001", "desc": "一条图文", "create_time": 1615392000,
+             "aweme_type": 68, "author": {"nickname": "小号"},
+             "images": [{"url_list": ["https://p3/c2.jpg"]}],
+             "video": {"duration": 0, "cover": {"url_list": ["https://p3/c2v.jpg"]}}},
+        ],
+    }
+    seen = {}
+
+    def fake_get(url, headers, proxy="", timeout=15):
+        seen["url"] = url
+        seen["headers"] = headers
+        return 200, _json.dumps(sample).encode("utf-8")
+
+    try:
+        creator._expand_short = lambda u, cfg: (
+            "https://www.iesdouyin.com/share/user/MS4wLjABAAAAaCcBHb3Rhc4zxF8YkBOfHfLh6k-IWEK2l3Ne9xOXPnQ"
+            "?u_code=1&sec_uid=MS4wLjABAAAAaCcBHb3Rhc4zxF8YkBOfHfLh6k-IWEK2l3Ne9xOXPnQ")
+        creator._douyin_cookie = lambda cfg: (
+            {"sessionid": "s", "sid_tt": "t", "UIFID": "uf1", "s_v_web_id": "verify_x"},
+            "sessionid=s; sid_tt=t; UIFID=uf1; s_v_web_id=verify_x", True)
+        creator._https_get_raw = fake_get
+        creator.clear_cache()
+        text = "9- 长按复制此条消息,打开抖音搜索,查看TA的更多作品。 https://v.douyin.com/NGbgfya/"
+        r = creator.resolve(text, {})
+        assert r["ok"] and r["mode"] == "videos", r
+        assert r["creator"]["name"] == "小号"
+        assert r["creator"]["id"].endswith("MS4wLjABAAAAaCcBHb3Rhc4zxF8YkBOfHfLh6k-IWEK2l3Ne9xOXPnQ")
+        assert r["has_more"] and r["next"] == "1745891415000"
+        it0, it1 = r["items"][0], r["items"][1]
+        assert it0["url"] == "https://www.douyin.com/video/6937877501389589794"
+        assert it0["duration"] == 33 and it0["title"] == "第一条视频"
+        assert it0["cover"] == "https://p3/c1.jpg" and it0["date"]
+        # 图文作品走 /note/ 地址，封面退回第一张图
+        assert it1["url"] == "https://www.douyin.com/note/7000000000000000001"
+        assert it1["cover"] == "https://p3/c2v.jpg"
+        # 签名请求：带 a_bogus + uifid/verifyFp/fp + 原样大小写的头
+        assert "a_bogus=" in seen["url"] and "uifid=uf1" in seen["url"]
+        assert "verifyFp=verify_x" in seen["url"] and "sec_user_id=MS4wLjAB" in seen["url"]
+        assert seen["headers"].get("uifid") == "uf1"
+        assert seen["headers"].get("x-tt-argus") == "1"
+        assert "Cookie" in seen["headers"] and "sessionid=s" in seen["headers"]["Cookie"]
+    finally:
+        creator._expand_short, creator._douyin_cookie, creator._https_get_raw = orig
+        creator.clear_cache()
+
+
+def test_douyin_video_link_lists_author():
+    """主页之外：单条作品链接也能落到作者，再列 TA 的全部作品。"""
+    orig = (creator._douyin_cookie, creator._https_get_raw, creator._douyin_author_sec_uid)
+    try:
+        creator._douyin_cookie = lambda cfg: ({"sessionid": "s"}, "sessionid=s", True)
+
+        def fake_get(url, headers, proxy="", timeout=15):
+            return 200, b'{"status_code":0,"has_more":0,"aweme_list":[]}'
+        creator._https_get_raw = fake_get
+        creator._douyin_author_sec_uid = lambda u, cfg: "MS4wLjABAAAAauthor000000000000000000000000000000000"
+        creator.clear_cache()
+        r = creator.resolve("https://www.douyin.com/video/7083281450014887200", {})
+        assert r["ok"], r
+        assert r["creator"]["id"] == "douyin:MS4wLjABAAAAauthor000000000000000000000000000000000"
+        assert r["items"] == []
+        # 拿不到作者时给一句人话，而不是「这不是抖音主页链接」式的死路
+        creator._douyin_author_sec_uid = lambda u, cfg: ""
+        creator.clear_cache()
+        r = creator.resolve("https://www.douyin.com/video/7083281450014887200", {})
+        assert not r["ok"] and "主页" in r["error"] and "链接下载" in r["error"]
+    finally:
+        (creator._douyin_cookie, creator._https_get_raw,
+         creator._douyin_author_sec_uid) = orig
+        creator.clear_cache()
+
+
+def test_classify_short_links():
+    orig = creator._expand_short
+    try:
+        cases = {
+            "https://v.douyin.com/NGbgfya/": (
+                "https://www.iesdouyin.com/share/user/MS4wLjABAAAAaCcBHb3Rhc4zxF8YkBOfHfLh6k-IWEK2l3Ne9xOXPnQ?sec_uid=x",
+                "creator"),
+            "https://v.douyin.com/NGbwJVU/": (
+                "https://www.douyin.com/video/7083281450014887200?previous_page=app_code_link",
+                "work"),
+            "https://v.douyin.com/xx/": ("https://www.douyin.com/note/7083281450014887200", "work"),
+            "https://b23.tv/abc": ("https://www.bilibili.com/video/BV1DG2NzaECJ", "work"),
+            "https://b23.tv/abc": ("https://space.bilibili.com/946974", "creator"),
+            "https://xhslink.com/a/xyz": (
+                "https://www.xiaohongshu.com/user/profile/5f1234567890", "creator"),
+            "https://xhslink.com/a/xyz": (
+                "https://www.xiaohongshu.com/explore/abc123", "work"),
+            "https://v.kuaishou.com/abc": ("https://www.kuaishou.com/short-video/3xabc", "work"),
+        }
+        for short, (final, kind) in cases.items():
+            creator._expand_short = lambda u, cfg, _f=final: _f
+            r = creator.classify(short, {})
+            assert r["ok"] and r["kind"] == kind, (short, final, r)
+        # 完全不认识的短链：跟不动就老实说 unknown，前端照常进下载队列
+        creator._expand_short = lambda u, cfg: u
+        r = creator.classify("https://v.douyin.com/zz/", {})
+        assert r["ok"] and r["kind"] == "unknown", r
+    finally:
+        creator._expand_short = orig
+
+
+def test_resolve_no_url_messages():
+    # 像链接但没被抽出来 → 提示重新复制，而不是拿去 B 站搜名字（不联网）
+    r = creator.resolve("https://中文", {})
+    assert not r["ok"] and "没认出这个链接" in r["error"]
+    assert creator._looks_like_link("v.douyin.com/NGbgfya/")
+    assert not creator._looks_like_link("影视飓风")
+    assert not creator._looks_like_link("Mr.Beast")
 
 
 def test_add_blocks_per_url_hints():

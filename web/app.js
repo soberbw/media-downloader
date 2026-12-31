@@ -1643,6 +1643,54 @@ function renderLogins(sites, status) {
   renderLoginBar(status, busy);
 }
 
+/* 「怎么装」展开 / 收起：高度平滑过渡，别让整个面板因内容突然撑高而跳一下 */
+function setExtHowOpen(open, animate) {
+  const tg = $("#egToggle"), body = $("#egBody");
+  if (!tg || !body) return;
+  const isOpen = !body.hidden;
+  tg.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open === isOpen && !body._egAnim) return;
+  const finish = (a, after) => {
+    if (body._egAnim === a) {
+      body._egAnim = null;
+      body.classList.remove("eg-anim");
+      if (after) after();
+    }
+  };
+  if (body._egAnim) {
+    const old = body._egAnim;
+    body._egAnim = null;
+    try { old.cancel(); } catch (e) {}
+    body.classList.remove("eg-anim");
+  }
+  const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!animate || reduce || !body.animate) {
+    body.hidden = !open;
+    return;
+  }
+  body.classList.add("eg-anim");
+  if (open) {
+    body.hidden = false;
+    const h = body.offsetHeight;
+    const a = body.animate([
+      { height: "0px", marginTop: "0px", opacity: 0 },
+      { height: h + "px", marginTop: "10px", opacity: 1 },
+    ], { duration: 260, easing: "cubic-bezier(.16,1,.3,1)" });
+    body._egAnim = a;
+    a.onfinish = () => finish(a);
+    a.oncancel = () => finish(a);
+  } else {
+    const h = body.offsetHeight;
+    const a = body.animate([
+      { height: h + "px", marginTop: "10px", opacity: 1 },
+      { height: "0px", marginTop: "0px", opacity: 0 },
+    ], { duration: 180, easing: "cubic-bezier(.4,0,.2,1)" });
+    body._egAnim = a;
+    a.onfinish = () => finish(a, () => { body.hidden = true; });
+    a.oncancel = () => finish(a);
+  }
+}
+
 /* 一键装小助手：真正读登录态的是扩展，这边只负责把安装压成一个按钮 */
 async function setupExt() {
   const btn = $("#btnExtSetup");
@@ -1650,6 +1698,7 @@ async function setupExt() {
   const r = await post("/api/login/setup_ext", {});
   if (btn) btn.disabled = false;
   if (!r.ok) { toast(r.error || "没打开，稍后再试一次"); return; }
+  setExtHowOpen(true, true);
   toast(r.msg || "文件夹已选中", 5200);
   setTimeout(() => loadLogins(true), 3000);
 }
@@ -1868,13 +1917,12 @@ if (typeof document !== "undefined") {
   const _es = $("#btnExtSetup");
   if (_es) _es.onclick = setupExt;
 
-  // 「怎么装」默认收着，点一下才展开
-  const _tg = $("#egToggle"), _body = $("#egBody");
-  if (_tg && _body) {
+  // 「怎么装」默认收着，点一下展开，高度平滑过渡不跳动
+  const _tg = $("#egToggle");
+  if (_tg) {
     _tg.addEventListener("click", () => {
-      const open = _body.hidden;
-      _body.hidden = !open;
-      _tg.setAttribute("aria-expanded", open ? "true" : "false");
+      const _body = $("#egBody");
+      if (_body) setExtHowOpen(_body.hidden, true);
     });
   }
 
@@ -2007,7 +2055,7 @@ function openDrawer() {
   $("#cfgDanmaku").checked = !!cfg.save_danmaku;   // 默认关
   $("#cfgDesc").checked = !!cfg.save_desc;         // 默认关
   if ($("#cfgAuthorDir")) $("#cfgAuthorDir").checked = cfg.author_dir !== false;   // 默认开
-  if ($("#cfgBackground")) $("#cfgBackground").checked = !!cfg.background;        // 默认关
+  if ($("#cfgBackground")) $("#cfgBackground").checked = cfg.background !== false; // 默认开
   if ($("#cfgAutoUpdate")) $("#cfgAutoUpdate").checked = cfg.auto_update !== false; // 默认开
   syncQuitHint();
   loadLogins(true);          // 只为刷新「已登录 n/8」这行摘要

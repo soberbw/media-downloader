@@ -543,7 +543,7 @@ if (!gotLock) {
   app.whenReady().then(() => {
     clearRestartMark();
     const cfg0 = readCfgFile();
-    backgroundRun = !!cfg0.background;   // 上次开的常驻后台，这回直接续上
+    backgroundRun = cfg0.background !== false;   // 默认常驻后台；用户明确关掉才不常驻
     closeAction = cfg0.close_action || '';   // 上次记住的「关窗怎么办」
     if (backgroundRun) ensureTray();
     createWindow();

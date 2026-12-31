@@ -70,7 +70,7 @@ DEFAULT_CFG = {
     "custom_sites": [],      # 自己加的资源站搜索入口：{name,url(含{q}),tip}
     "custom_sources": [],    # 自己接的第三方 JSON 接口：见 sources.py
     "auto_update": True,     # 有新版后台下好、空闲时自动替换并重启
-    "background": False,     # 关窗口后缩到托盘继续跑（桌面壳的「常驻后台」选项）
+    "background": True,      # 关窗口后缩到托盘继续跑（默认开；桌面壳的「常驻后台」选项）
     "close_action": "",      # 关窗时还有任务在跑：""=问一次，"tray"=缩到后台，"exit"=直接退
 }
 

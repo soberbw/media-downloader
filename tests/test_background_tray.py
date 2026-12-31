@@ -59,7 +59,7 @@ def wait_port(pf, limit=40):
 
 print("=== 1. 默认配置与设置接口 ===")
 server_src = read("server.py")
-check('"background": False' in server_src, "默认不常驻后台（关窗口还是退出）")
+check('"background": True' in server_src, "默认常驻后台（关窗口缩托盘）")
 check('if "background" in data:' in server_src and 'CFG["background"] = bool(data["background"])' in server_src,
       "设置接口能保存 background 开关")
 
@@ -79,17 +79,17 @@ try:
         base = "http://127.0.0.1:%d" % port
         st = get_json(base + "/api/state")
         cfg0 = st.get("config") or {}
-        check(cfg0.get("background") is False, "新装 / 老配置读出来默认是关")
+        check(cfg0.get("background") is True, "新装 / 老配置读出来默认是开")
         check(cfg0.get("auto_update") is not False, "自动更新默认开着")
 
-        r1 = post_json(base + "/api/config", {"background": True})
-        check(r1.get("ok") and (r1.get("config") or {}).get("background") is True,
-              "打开常驻后台立即生效")
+        r1 = post_json(base + "/api/config", {"background": False})
+        check(r1.get("ok") and (r1.get("config") or {}).get("background") is False,
+              "关掉常驻后台立即生效")
         saved = json.loads(open(os.path.join(tmp, "config.json"), encoding="utf-8").read())
-        check(saved.get("background") is True, "写进了 config.json，重启后桌面壳能直接读")
-        r2 = post_json(base + "/api/config", {"background": False})
-        check(r2.get("ok") and (r2.get("config") or {}).get("background") is False,
-              "关掉常驻后台也立即生效")
+        check(saved.get("background") is False, "写进了 config.json，重启后桌面壳能直接读")
+        r2 = post_json(base + "/api/config", {"background": True})
+        check(r2.get("ok") and (r2.get("config") or {}).get("background") is True,
+              "重新打开常驻后台也立即生效")
 
         w1 = post_json(base + "/api/winstate", {"hidden": True})
         check(w1.get("ok") and w1.get("hidden") is True, "/api/winstate 能收下「窗口缩起来了」")
@@ -155,7 +155,7 @@ check("askCloseWithTasks" in main_js and "缩到后台继续" in main_js and "�
       "有任务没下完时关窗先问一句：缩到后台继续 / 仍然退出，可记住选择")
 check("app.on('before-quit'" in main_js and "quitting = true" in main_js,
       "系统退出 / 托盘退出不会被「隐藏窗口」拦住")
-check("readCfgFile().background" in main_js or "cfg0.background" in main_js,
+check("cfg0.background !== false" in main_js,
       "壳启动就读配置，关得快也记得上次的常驻设置")
 check("ipcMain.on('bg:set'" in main_js and "ipcMain.on('app:quit'" in main_js,
       "设置里改开关 / 点彻底退出都能到桌面壳")

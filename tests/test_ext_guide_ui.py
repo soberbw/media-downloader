@@ -68,8 +68,14 @@ def main():
             assert pg.locator("#extHow").is_visible(), "「怎么装」标题没显示"
             assert pg.evaluate("() => document.querySelector('#egBody').hidden"), \
                 "三步默认没收起"
-            pg.evaluate("() => document.querySelector('#egToggle').click()")
-            pg.wait_for_timeout(300)
+            anim_n = pg.evaluate(
+                "() => { document.querySelector('#egToggle').click();"
+                " return document.querySelector('#egBody').getAnimations().length; }")
+            assert anim_n > 0, "展开没有平滑高度过渡（直接跳开，面板会猛地一跳）"
+            pg.wait_for_timeout(350)
+            assert not pg.evaluate("() => document.querySelector('#egBody').hidden"), \
+                "点开后三步还藏着"
+            pg.wait_for_timeout(150)
             assert pg.locator("#extHow .gstep").first.is_visible(), "点开后三步没露出来"
 
             steps = pg.locator("#extHow .gstep")
@@ -127,9 +133,18 @@ def main():
             pg.locator("#extHow").screenshot(path=SHOT)
             log("  截图:", SHOT)
 
+            # 先收起，再点「一键安装」：步骤应该自动展开（带过渡），不用再手点一次
+            pg.locator("#egToggle").evaluate("e => e.click()")
+            pg.wait_for_timeout(320)
+            assert pg.evaluate("() => document.querySelector('#egBody').hidden"), "步骤收起失败"
+
             # 按钮 = 选中文件夹 + 把它的地址复制进剪贴板，方便加载弹窗里粘贴
             pg.locator("#btnExtSetup").evaluate("e => e.click()")
             pg.wait_for_timeout(700)
+            assert not pg.evaluate("() => document.querySelector('#egBody').hidden"), \
+                "点「一键安装」后步骤没自动展开"
+            assert pg.get_attribute("#egToggle", "aria-expanded") == "true", \
+                "自动展开后折叠标题的 aria-expanded 没同步"
             assert pg.locator("#extHow .gstep").count() == 3, "点完三步不见了"
             tst = pg.inner_text("#toast")
             assert "扩展程序" in tst and "管理扩展程序" in tst, \

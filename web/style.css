@@ -1424,6 +1424,7 @@ body.playing .toast { bottom: 84px; }
 .eg-h[aria-expanded="true"] .eg-m-close { display: inline; }
 .eg-body { margin-top: 10px; }
 .eg-body[hidden] { display: none; }
+.eg-body.eg-anim { overflow: hidden; will-change: height, margin-top, opacity; }
 .gsteps { display: flex; flex-direction: column; gap: 16px; }
 .gstep { display: flex; flex-direction: column; gap: 6px; }
 .gn {

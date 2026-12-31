@@ -61,13 +61,13 @@
   </div>
 
   <div class="tabs" id="tabs" role="tablist">
-    <button class="tab on" data-tab="video" role="tab" aria-selected="true">链接下载</button>
-    <button class="tab" data-tab="music" role="tab" aria-selected="false">搜索</button>
-    <button class="tab" data-tab="creator" role="tab" aria-selected="false">合集 / 主页</button>
+    <button class="tab on" data-tab="video" role="tab" aria-selected="true" title="有链接就贴这儿：视频、音乐、歌单、网盘、磁力；主页链接会自动转去「合集 / 主页」">链接下载</button>
+    <button class="tab" data-tab="music" role="tab" aria-selected="false" title="只有名字就搜这儿：歌、视频、电影、电子书、音效、博主；粘链接也会自动转走">搜索</button>
+    <button class="tab" data-tab="creator" role="tab" aria-selected="false" title="下整个博主或合集：输名字找主页，或贴主页 / 合集链接">合集 / 主页</button>
   </div>
 
   <div class="composer" id="composer">
-    <textarea id="input" placeholder="粘贴链接，自动开始下载&#10;视频、音乐、歌单、网盘分享、磁力 / 种子都认；整段分享文案、多条链接也能拆开"></textarea>
+    <textarea id="input" placeholder="粘贴链接，自动开始下载&#10;视频、音乐、歌单、网盘分享、磁力 / 种子都认；整段分享文案、多条链接也能拆开；只打名字也行，回车去搜索"></textarea>
     <div class="composer-foot">
       <div class="foot-left"><div id="detected"></div></div>
       <div class="foot-right">
@@ -156,6 +156,8 @@
     <!-- 每个来源搜到几条 / 谁没连上，一句话说清楚 -->
     <div class="vsrc" id="vSrcHint" hidden></div>
     <div class="mhint" id="mHint"></div>
+    <!-- 搜名字时顺手找一下有没有同名博主：有就在结果上方给主页卡片，点进去下 TA 的全部作品 -->
+    <div class="mcreators" id="mCreators" hidden></div>
     <div class="mbar" id="mBar" hidden>
       <label class="mcheck">
         <input type="checkbox" id="mAll">

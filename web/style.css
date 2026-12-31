@@ -2386,6 +2386,22 @@ body.tab-switching .task { background: rgba(255, 255, 255, .44) !important; }
 .psrc[data-p="mixkit"], .psrc[data-p="mixkit_sfx"] { background: #eef4fb; color: #2a6099; }
 .psrc[data-p="freesound"] { background: #f3f0fb; color: #6b4bb5; }
 
+/* 搜名字时顺手匹配到的博主主页卡片：摆在结果上方，点进去就是「合集 / 主页」 */
+.mcreators {
+  flex: 0 0 auto;
+  margin-top: 8px;
+  padding: 6px 4px 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.mcreators[hidden] { display: none; }
+.mchead {
+  font-size: 11.5px;
+  color: var(--hint);
+  padding: 2px 6px 4px;
+}
+
 .mresults {
   margin-top: 8px;
   display: flex;

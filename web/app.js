@@ -235,7 +235,7 @@ function renderDetected(urls) {
     if (!typed) return;
     const el = document.createElement("span");
     el.className = "ghost";
-    el.textContent = "没有链接，回车按歌名搜";
+    el.textContent = "没有链接 · 回车直接搜这个名字";
     box.appendChild(el);
     return;
   }
@@ -1195,11 +1195,21 @@ function flashComposer() {
 
 async function submitBox() {
   const text = $("#input").value.trim();
-  if (!text) { toast("贴个链接，或者打歌名搜歌"); return; }
+  if (!text) { toast("贴个链接，或者打名字搜歌 / 视频 / 博主"); return; }
   const urls = urlsIn(text);
-  if (!urls.length) { toast("没找到链接，搜歌请切到「搜歌」"); return; }
-  $("#input").value = "";
-  $("#input").style.height = "auto";
+  if (!urls.length) {
+    // 没有链接 = 想搜这个名字（歌、视频、博主都算）。别让人再换框，直接切到「搜索」开搜
+    input.value = "";
+    input.style.height = "auto";
+    renderDetected([]);
+    applyTab("music");
+    const mq = $("#mQuery");
+    if (mq) mq.value = text;
+    musicSearch(text);
+    return;
+  }
+  input.value = "";
+  input.style.height = "auto";
   renderDetected([]);
   flashComposer();
   await submitBlocks([{ text }], urls);
@@ -1282,7 +1292,22 @@ document.addEventListener("paste", (e) => {
   }
 });
 
-/* 在搜索框里粘了一条链接：别当歌名搜，直接切回「链接下载」下掉 */
+/* 不管在「链接下载」还是「搜索」框里拿到的是链接，都走这里：
+   主页 / 合集（含短链）→ 切到「合集 / 主页」列作品；其它链接 → 走下载。
+   autoPaste 关掉时链接留在「链接下载」框里，等用户点「开始下载」。 */
+async function routeLinkText(text, urls) {
+  applyTab("video", true);
+  if (autoPaste) {
+    flashComposer();
+    await submitBlocks([{ text }], urls);
+  } else {
+    restoreLinkDraft([{ text }]);
+    input.focus();
+    toast("链接已放进下载框，点「开始下载」");
+  }
+}
+
+/* 在搜索框里粘了一条链接：别当歌名搜，直接按链接路由（主页进合集页，其它去下载） */
 const mQuery = $("#mQuery");
 if (mQuery) {
   mQuery.addEventListener("paste", (e) => {
@@ -1291,15 +1316,7 @@ if (mQuery) {
     const urls = urlsIn(text);
     if (!urls.length) return;
     e.preventDefault();
-    applyTab("video", true);
-    if (autoPaste) {
-      flashComposer();
-      submitBlocks([{ text }], urls);
-    } else {
-      restoreLinkDraft([{ text }]);
-      input.focus();
-      toast("链接已放进下载框，点「开始下载」");
-    }
+    routeLinkText(text, urls);
   });
 }
 
@@ -2446,6 +2463,9 @@ window.addEventListener("resize", snapTabIndicator);
 /* ================= 搜歌：一次问三个平台 ================= */
 let mPlat = localStorage.getItem("mPlat") || "all";
 let mItems = [];
+// 搜名字时顺手匹配到的博主主页卡片（点进去就是「合集 / 主页」里 TA 的全部作品）
+let mCreators = [];
+let mCreatorSeq = 0;
 // 空列表时说什么：平常是「换个关键词」，单源连不上时换成具体原因
 let mEmptyText = "";
 let mSel = new Set();
@@ -2558,6 +2578,10 @@ function resetResults() {
   mEmptyText = "";
   mSel.clear();
   syncMusicSel();
+  // 上一轮的「可能是这个博主」卡片和还在路上的那次查询一起作废
+  mCreators = [];
+  ++mCreatorSeq;
+  renderMCreators();
   const box = $("#mResults");
   if (box) box.innerHTML = "";
   const hint = $("#mHint");
@@ -2597,6 +2621,7 @@ function cachePut(key) {
     items: mItems.slice(),
     lastMode: lastMode,
     emptyText: mEmptyText,
+    creators: mCreators.slice(),
     hint: ($("#mHint") || {}).textContent || "",
     srcHint: sh ? { html: sh.innerHTML, hidden: sh.hidden } : null,
   });
@@ -2617,6 +2642,9 @@ function cacheUse(q) {
   lastMode = ent.lastMode;
   mEmptyText = ent.emptyText;
   searchCacheKey = key;
+  mCreators = (ent.creators || []).slice();
+  ++mCreatorSeq;
+  renderMCreators();
   renderMusic();
   applyResultUI(ent.lastMode);
   const hint = $("#mHint");
@@ -3281,6 +3309,48 @@ function groupRow(s, prev) {
   if (prev && prev._g === s._g) return "";
   const name = s._g === "music" ? "音乐" : s._g === "video" ? "视频" : "结果";
   return '<div class="mgroup">' + esc(name) + "</div>";
+}
+
+/* ---------- 搜名字时顺手找博主主页 ---------- */
+function renderMCreators() {
+  const box = $("#mCreators");
+  if (!box) return;
+  if (!mCreators.length) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  box.innerHTML = '<div class="mchead">要找的可能是博主主页 · 点进去看 TA 的全部作品</div>' +
+    mCreators.map(cCreatorRowHTML).join("");
+  box.hidden = false;
+  box.querySelectorAll(".ccard").forEach((el) => {
+    el.onclick = () => {
+      const c = mCreators[+el.dataset.i];
+      if (!c) return;
+      cCreator = c;                // 先把头像 / 名字 / 粉丝数带上，切过去马上就有头部
+      openCreatorHome(c.url);
+    };
+  });
+}
+
+/* 只有「全部」「视频」这类会搜到人的档位才顺手找博主；歌 / 音效 / 电影 / 书不凑热闹。
+   名字对不上的一律不要：用户搜索很宽松，别搜首歌也弹一排不相干的账号。 */
+async function fetchMCreators(q, mode) {
+  if ((mMode !== "all" && mMode !== "video") || (mode !== "mixed" && mode !== "video")) return;
+  const my = ++mCreatorSeq;
+  let r;
+  try { r = await post("/api/creator/resolve", { q, limit: 4, name_hint: "" }); }
+  catch (e) { return; }
+  if (my !== mCreatorSeq) return;
+  const ql = q.toLowerCase().replace(/\s+/g, "");
+  const list = (r && r.ok && r.mode === "creators") ? (r.creators || []) : [];
+  const hit = list.filter((c) => {
+    const n = String(c.name || "").toLowerCase().replace(/\s+/g, "");
+    const d = String(c.desc || "").toLowerCase().replace(/\s+/g, "");
+    return (n && (n.includes(ql) || (n.length >= 2 && ql.includes(n)))) || (ql && d.includes(ql));
+  });
+  mCreators = hit.slice(0, 4);
+  renderMCreators();
 }
 
 function renderMusic() {
@@ -4212,6 +4282,14 @@ function applyResultUI(mode) {
 async function musicSearch(q) {
   q = (q || $("#mQuery").value || "").trim();
   if (!q) { $("#mQuery").focus(); return; }
+  // 搜索框里来的是链接（手打的、回车提交的都算）：别当关键词搜，按链接路由
+  const us = urlsIn(q);
+  if (us.length) {
+    const mq = $("#mQuery");
+    if (mq && mq.value.trim() === q) mq.value = "";
+    await routeLinkText(q, us);
+    return;
+  }
   rememberSearch(q);        // 重启 / 更新后靠它把这一屏摆回来
   const round0 = searchRound;
   // 识别的时候用户可能已经换了类型或又搜了一次 —— 这一轮直接作废
@@ -4224,7 +4302,8 @@ async function musicSearch(q) {
 
   resetResults();
   searchCacheKey = searchKeyOf(q);     // 这屏结果归到这个 key 下，慢源补完也写回它
-  if (mode === "mixed") return mixedSearch(q);
+  if (mode === "mixed") { fetchMCreators(q, "mixed"); return mixedSearch(q); }
+  if (mode === "video") fetchMCreators(q, "video");
   const round = searchRound;
   const agg = mode !== "music";
   const where = mode === "sfx" ? ""

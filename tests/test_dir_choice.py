@@ -139,8 +139,8 @@ def main():
     js_dir = js[js.index("function renderIdleTip"):js.index("function armedClick")]
     check("粘贴链接就开始下载" not in js_dir and "支持 B站" not in js_dir,
           "空态不再显示说明句")
-    check("<svg" in js_dir and "idle-dir-p" in js_dir,
-          "下载位置入口带文件夹小图标和当前路径")
+    check("<svg" in js_dir and "打开目录" in js_dir and "已打开文件夹" not in js_dir,
+          "入口带文件夹小图标，文案就是简短的「打开目录」（当前路径放 title 提示）")
     check("function openDirPop" in js and "openPicker(_dirPickBtn" in js
           and 'out_dir_ask: !want' in js,
           "点入口弹窗、改位置、切换默认此位置都接上了")

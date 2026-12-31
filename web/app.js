@@ -1067,12 +1067,11 @@ function renderIdleTip() {
   // 一个胶囊两段：左边点一下就打开文件夹（原顶栏「打开下载位置」并到这里），
   // 右边小齿轮才弹设置窗（改位置 / 默认此位置），不再占顶栏位置
   el.innerHTML = '<div class="idle-dir-pill">'
-    + '<button type="button" id="idleDir" class="idle-dir" title="打开下载位置">'
+    + '<button type="button" id="idleDir" class="idle-dir" title="打开下载目录：' + esc(dir) + '">'
     + '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"'
     + ' stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
     + '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
-    + '</svg><span class="idle-dir-t">下载位置</span><span class="idle-dir-p">' + esc(dir) + '</span>'
-    + '<span class="idle-dir-a" aria-hidden="true">›</span></button>'
+    + '</svg><span class="idle-dir-t">打开目录</span></button>'
     + '<button type="button" id="idleDirSet" class="idle-dir-set" title="下载位置设置：更改位置 / 默认此位置"'
     + ' aria-label="下载位置设置">'
     + '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"'

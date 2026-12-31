@@ -136,6 +136,16 @@ def main():
             check(page.locator("#idleDirSet").is_visible()
                   and page.locator("#idleDirSet svg").count() == 1,
                   "胶囊右段是下载位置设置小齿轮")
+            dirbtn.hover()
+            page.wait_for_timeout(120)
+            deco = page.evaluate("""() => {
+              const b = document.querySelector('#idleDir');
+              const s = getComputedStyle(b);
+              const span = getComputedStyle(b.querySelector('.idle-dir-p'));
+              return [s.textDecorationLine, span.textDecorationLine];
+            }""")
+            check(deco == ["none", "none"],
+                  "鼠标移上去胶囊不出现断断续续的下划线: %r" % (deco,))
             calls.clear()
             dirbtn.click()
             page.wait_for_timeout(250)

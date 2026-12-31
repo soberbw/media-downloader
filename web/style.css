@@ -4446,7 +4446,7 @@ body.tab-creator .idle-tip { display: none; }
   color: var(--text-2);
   cursor: pointer;
 }
-.idle-tip button:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.idle-tip button:hover { color: var(--text); text-decoration: none; }
 
 .hfoot[hidden] { display: none; }
 

@@ -69,7 +69,8 @@ def main():
     base = "http://127.0.0.1:%d" % port
     calls = []
     state = {
-        "tasks": [], "config": {"out_dir": tmp, "auto_update": True, "name_tpl": ""},
+        "tasks": [], "config": {"out_dir": tmp, "out_dir_ask": False,
+                                "auto_update": True, "name_tpl": ""},
         "version": "1.24.42", "update": {"state": "idle", "current": "1.24.42"},
         "platforms": PLATS, "mode": "browser", "default_browser": "",
     }
@@ -88,6 +89,8 @@ def main():
                 route.fulfill(json={"ok": True, "config": state["config"]})
             elif path == "pickfile":
                 route.fulfill(json={"ok": True, "path": "C:/tmp/cookies.txt"})
+            elif path == "pickdir":
+                route.fulfill(json={"ok": True, "path": tmp + "/新位置"})
             else:
                 route.fulfill(json={"ok": True, "count": 1})
             return
@@ -120,12 +123,40 @@ def main():
             page.goto(base + "/", wait_until="domcontentloaded", timeout=30000)
             page.locator("#idleTip").wait_for(state="visible")
 
-            # —— 1. 空状态：一句轻提示 + 下载位置入口；切到搜索/合集时让位 ——
+            # —— 1. 空状态：说明句删掉，只留带文件夹图标的「下载位置」入口，点开弹设置窗 ——
             tip = page.locator("#idleTip").inner_text()
-            check("粘贴链接就开始下载" in tip and "支持" in tip, "空态只留一句轻提示: %r" % tip)
+            check("粘贴链接就开始下载" not in tip and "支持" not in tip,
+                  "空态不再堆说明句: %r" % tip)
             dirbtn = page.locator("#idleDir")
-            check(dirbtn.is_visible() and tmp in dirbtn.inner_text(),
-                  "空态带「下载位置」入口: %r" % dirbtn.inner_text())
+            check(dirbtn.is_visible() and tmp in dirbtn.inner_text()
+                  and dirbtn.locator("svg").count() == 1,
+                  "空态只留带文件夹小图标的「下载位置」入口: %r" % dirbtn.inner_text())
+            dirbtn.click()
+            page.wait_for_timeout(300)
+            check(page.locator("#dirPop").is_visible(), "点下载位置弹出位置设置窗")
+            check(page.locator("#dirPopPath").input_value() == tmp, "弹窗里显示当前下载位置")
+            check(page.locator("#dirDefault").is_checked(), "「默认此位置」默认勾着")
+            calls.clear()
+            page.locator("#dirPopPick").click()
+            page.wait_for_timeout(350)
+            check(page.locator("#dirPopPath").input_value() == tmp + "/新位置"
+                  and any(p == "config" and b.get("out_dir") == tmp + "/新位置"
+                          for p, b in calls),
+                  "弹窗里点「更改…」能换下载位置并保存")
+            calls.clear()
+            page.locator("#dirDefChip").click()
+            page.wait_for_timeout(250)
+            check(any(p == "config" and b.get("out_dir_ask") is True for p, b in calls),
+                  "取消勾选「默认此位置」：保存为每次下载前选位置")
+            calls.clear()
+            page.locator("#dirDefChip").click()
+            page.wait_for_timeout(250)
+            check(any(p == "config" and b.get("out_dir_ask") is False for p, b in calls),
+                  "重新勾上：恢复默认用这个位置")
+            page.locator("#closeDirPop").click()
+            page.wait_for_timeout(250)
+            check(not page.locator("#dirPop").evaluate("e => e.classList.contains('on')"),
+                  "关闭下载位置弹窗")
             check(page.locator("#tasksBlock").is_hidden(), "没有任务时任务区整块收起")
             page.locator('.tabs [data-tab="music"]').click()
             page.wait_for_timeout(350)

@@ -70,6 +70,7 @@ CORE = [
     "test_audio_extract.py",
     "test_pause_dedupe.py",
     "test_author_dir.py",
+    "test_dir_choice.py",
     "test_background_tray.py",
 ]
 

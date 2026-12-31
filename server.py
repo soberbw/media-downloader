@@ -54,6 +54,7 @@ CONFIG_PATH = paths_mod.config_path()
 DEFAULT_CFG = {
     "out_dir": paths_mod.default_downloads(),
     "out_dir_set": False,
+    "out_dir_ask": False,    # 不勾「默认此位置」时：每次下载前让用户选保存位置
     "quality": "best",
     "proxy": "",
     "cookies_file": "",
@@ -1128,7 +1129,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": "没找到有效链接", "added": [],
                             "skipped": [], "batches": []})
                 return
-            self._json(core.add_blocks(MANAGER, blocks))
+            task_dir = ""
+            if str(data.get("out_dir") or "").strip():
+                task_dir, derr = normalize_dir(data.get("out_dir"))
+                if not task_dir:
+                    self._json({"ok": False, "error": derr, "added": [],
+                                "skipped": [], "batches": []})
+                    return
+            self._json(core.add_blocks(MANAGER, blocks, out_dir=task_dir))
 
         elif p == "/api/creator/resolve":
             # 创作者主页 / 合集：搜名字给候选号，贴链接直接列作品（分页）
@@ -1187,7 +1195,14 @@ class Handler(BaseHTTPRequestHandler):
             if not urls:
                 self._json({"ok": False, "error": "先勾选要下载的作品", "added": [], "skipped": []})
                 return
-            r = core.add_blocks(MANAGER, [{"text": "\n".join(urls), "hints": hints}])
+            task_dir = ""
+            if str(data.get("out_dir") or "").strip():
+                task_dir, derr = normalize_dir(data.get("out_dir"))
+                if not task_dir:
+                    self._json({"ok": False, "error": derr, "added": [], "skipped": []})
+                    return
+            r = core.add_blocks(MANAGER, [{"text": "\n".join(urls), "hints": hints}],
+                                out_dir=task_dir)
             r["count"] = len(r.get("added") or [])
             self._json(r)
 
@@ -1404,6 +1419,12 @@ class Handler(BaseHTTPRequestHandler):
 
         elif p == "/api/music/add":
             items = data.get("items") or []
+            task_dir = ""
+            if str(data.get("out_dir") or "").strip():
+                task_dir, derr = normalize_dir(data.get("out_dir"))
+                if not task_dir:
+                    self._json({"ok": False, "error": derr, "added": []})
+                    return
             batch = MANAGER.next_batch()
             added = []
             pairs = []
@@ -1417,7 +1438,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not url:
                     continue
                 t, why = MANAGER.add(url, batch=batch, title=str(it.get("title") or ""),
-                                     author=str(it.get("artist") or ""))
+                                     author=str(it.get("artist") or ""), out_dir=task_dir)
                 if t:
                     added.append(t.id)
                     # 回一份「哪首歌对应哪个任务」，前端才能在搜索结果行里
@@ -1438,6 +1459,12 @@ class Handler(BaseHTTPRequestHandler):
             # 音效：素材站给的是 wav / mp3 直链，照样走下载管线，
             # 只是标题要用搜到的名字，不然文件名会变成一串网址
             items = data.get("items") or []
+            task_dir = ""
+            if str(data.get("out_dir") or "").strip():
+                task_dir, derr = normalize_dir(data.get("out_dir"))
+                if not task_dir:
+                    self._json({"ok": False, "error": derr, "added": []})
+                    return
             batch = MANAGER.next_batch()
             added, pairs, skipped = [], [], []
             for it in items:
@@ -1448,7 +1475,8 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 title = str(it.get("title") or "").strip()
                 t, why = MANAGER.add(url, batch=batch, title=title, title_hint=title,
-                                     author=str(it.get("author") or "").strip(), audio_label="音效")
+                                     author=str(it.get("author") or "").strip(), audio_label="音效",
+                                     out_dir=task_dir)
                 if t:
                     added.append(t.id)
                     # 前端靠这个在结果行里显示「下载中 / 已下好」
@@ -1662,6 +1690,8 @@ class Handler(BaseHTTPRequestHandler):
                         return
                     CFG["out_dir"] = fixed
                     CFG["out_dir_set"] = True   # 用户明确设过目录
+                if "out_dir_ask" in data:
+                    CFG["out_dir_ask"] = bool(data["out_dir_ask"])
                 if data.get("quality") in ("best", "1080", "720", "audio"):
                     CFG["quality"] = data["quality"]
                 for k in ("proxy", "cookies_file", "sph_api", "sph_token",

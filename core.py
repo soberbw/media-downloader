@@ -2182,6 +2182,7 @@ class Task(object):
         # 浏览器扩展嗅探过来的直链带真实页面地址：有的 CDN 只认精确 Referer，
         # 光靠链接推出来的同源根路径会被 403。普通粘贴链接时这里是空的。
         self.referer = ""
+        self.out_dir = ""           # 本次任务单独指定的保存位置（不填就用全局设置）
         self.audio_label = ""       # 搜索里的「音效」：按音效原样留在下载目录根下
         self.kind = "video"         # video / images
         self.images = []            # [{i, name, size}]
@@ -2390,7 +2391,7 @@ class Manager(object):
             return self.batch_seq
 
     def add(self, url, batch=0, title="", title_hint="", author="", audio_label="",
-            thumb="", referer=""):
+            thumb="", referer="", out_dir=""):
         """加入一条任务，返回 (task, 跳过原因)"""
         key = video_key(url)
         pid, pname, level, why = classify(url)
@@ -2423,6 +2424,8 @@ class Manager(object):
                 t.thumb = thumb
             if referer:
                 t.referer = referer
+            if out_dir:
+                t.out_dir = out_dir
             t.title_locked = bool(audio_label and title)
             if audio_label:
                 t.kind = "audio"
@@ -2549,7 +2552,8 @@ class Manager(object):
                 self.workers.discard(t.id)
 
     def _run(self, t):
-        out_dir = self.cfg.get("out_dir") or os.path.join(os.path.expanduser("~"), "Downloads")
+        out_dir = (getattr(t, "out_dir", "") or self.cfg.get("out_dir")
+                   or os.path.join(os.path.expanduser("~"), "Downloads"))
         os.makedirs(out_dir, exist_ok=True)
         proxy = resolve_proxy(t.platform, self.cfg.get("proxy"))
         cookies = (self.cfg.get("cookies_file") or "").strip() or None
@@ -2881,9 +2885,10 @@ def _expand_music(url):
     return music_mod.playlist_tracks(info)
 
 
-def add_blocks(manager, blocks):
+def add_blocks(manager, blocks, out_dir=""):
     """每一块 = 一次粘贴。一块里如果有多条链接，全部拆开，但归到同一个批次号。
-    音乐的歌单 / 专辑会先展开成单曲，再一条条进队。"""
+    音乐的歌单 / 专辑会先展开成单曲，再一条条进队。
+    out_dir（或单块自带的 out_dir）是这次任务单独的保存位置，不填就用全局设置。"""
     added, skipped, batches = [], [], []
     for b in blocks or []:
         text = (b.get("text") or "").strip()
@@ -2945,6 +2950,8 @@ def add_blocks(manager, blocks):
         if not usable:
             continue
 
+        # 这次粘贴要存到哪：块里带的优先，其次是调用方给整批指定的位置
+        block_out = str(b.get("out_dir") or out_dir or "").strip()
         # 这一块自己带的标题提示（比如电影卡下正片，番剧页 yt-dlp 只给「正片」）
         hint_title = (b.get("title") or "").strip()
         # 封面只在「这一块只有一条链接」时给，否则整块共用一个封面会张冠李戴
@@ -2973,9 +2980,9 @@ def add_blocks(manager, blocks):
                 t, msg = manager.add(u, batch, title=title,
                                      title_hint="" if mtitle else (hint_title or str(h.get("title") or "").strip()),
                                      author=author, thumb=thumb, referer=hint_ref,
-                                     audio_label=audio_label)
+                                     audio_label=audio_label, out_dir=block_out)
             else:
-                t, msg = manager.add(u, batch)
+                t, msg = manager.add(u, batch, out_dir=block_out)
             if not t:
                 skipped.append({"url": u, "platform": pname, "reason": msg})
                 continue

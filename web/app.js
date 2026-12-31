@@ -1052,7 +1052,8 @@ function render(tasks) {
 
 function refreshLast() { if (lastTasks.length) render(lastTasks); }
 
-/* 没任务时别留一整屏白：一句轻提示 + 一个「下载位置」入口，不堆卡片 */
+/* 没任务时别留一整屏白：只留一个轻量的「下载位置」入口（带文件夹小图标），
+   点开能改位置 / 设成默认。提示句不再堆在空状态里，输入框自己已经说清楚了。 */
 function renderIdleTip() {
   const el = $("#idleTip");
   if (!el) return;
@@ -1060,12 +1061,17 @@ function renderIdleTip() {
   el.hidden = !empty;
   if (!empty) return;
   const dir = (typeof cfg !== "undefined" && cfg && cfg.out_dir) || "";
+  if (!dir) { el.dataset.sig = ""; el.innerHTML = ""; return; }
   if (el.dataset.sig === dir) return;
   el.dataset.sig = dir;
-  el.innerHTML = "<span>粘贴链接就开始下载 · 支持 B站 / 抖音 / 小红书 等 20+ 站点</span>"
-    + (dir ? '<button type="button" id="idleDir" title="打开下载位置">下载位置：' + esc(dir) + " ›</button>" : "");
+  el.innerHTML = '<button type="button" id="idleDir" class="idle-dir" title="下载位置设置">'
+    + '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"'
+    + ' stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
+    + '</svg><span class="idle-dir-t">下载位置</span><span class="idle-dir-p">' + esc(dir) + '</span>'
+    + '<span class="idle-dir-a" aria-hidden="true">›</span></button>';
   const b = $("#idleDir");
-  if (b) b.onclick = () => { const d = $("#openDir"); if (d) d.click(); };
+  if (b) b.onclick = openDirPop;
 }
 
 /* 破坏性操作的两步确认：第一下把按钮改成「再点一次确认」，3 秒不点自动还原。
@@ -1306,8 +1312,12 @@ async function submitBlocks(blocks, localUrls) {
   inflight++;
   $("#submit").disabled = true;
   try {
-    await ensureDir();
-    const r = await post("/api/add", { blocks });
+    let taskDir = "";
+    if (cfg && cfg.out_dir_ask) {
+      taskDir = await openPicker(null, "");
+      if (!taskDir) { restoreLinkDraft(blocks); toast("没选位置，这次先不下", 3200); return; }
+    }
+    const r = await post("/api/add", { blocks, out_dir: taskDir });
     const added = r.added || [];
     const skipped = r.skipped || [];
     // 正在看「失败」列表时新任务加进来会看不见，先切回「全部」
@@ -2000,6 +2010,39 @@ async function ensureDir() {
   return true;
 }
 
+/* 下载位置弹窗：改目录 + 勾「默认此位置」（不勾就每次下载前先选位置） */
+function openDirPop() {
+  if (!cfg) return;
+  const p = $("#dirPopPath");
+  if (p) p.value = cfg.out_dir || "";
+  const def = $("#dirDefault");
+  if (def) def.checked = !cfg.out_dir_ask;
+  showDrawer("#dirPop", "#closeDirPop");
+}
+const _dirPickBtn = $("#dirPopPick");
+if (_dirPickBtn) _dirPickBtn.onclick = async () => {
+  const picked = await openPicker(_dirPickBtn, "更改…");
+  if (!picked) return;
+  if (await saveDir(picked)) {
+    const p = $("#dirPopPath");
+    if (p) p.value = picked;
+    renderIdleTip();
+    toast("下载位置已改成 " + picked, 3600);
+  }
+};
+const _dirDef = $("#dirDefault");
+if (_dirDef) _dirDef.onchange = async () => {
+  const want = _dirDef.checked;
+  const r = await post("/api/config", { out_dir_ask: !want });
+  if (r && r.ok) {
+    cfg = r.config;
+    toast(want ? "已设为默认下载位置" : "以后每次下载前会先让你选位置", 3400);
+  } else {
+    _dirDef.checked = !want;
+    toast((r && r.error) || "没保存上", 3400);
+  }
+};
+
 /* ---------- 设置 ---------- */
 /* 常用页 / 高级页同一张卡片里换，卡片高度是死的，所以不会跳 */
 function setPane(adv) {
@@ -2103,7 +2146,7 @@ function siteIdOf(plat) {
 /* instant=true 用在「弹窗换弹窗」时：旧的直接消失，别和新弹窗在同一位置叠一下 */
 function closeAllDrawers(instant) {
   instant = instant === true;
-  ["#drawer", "#acctDrawer", "#histDrawer", "#cmsDrawer", "#tipDrawer", "#extGuide"].forEach((s) => {
+  ["#drawer", "#acctDrawer", "#histDrawer", "#cmsDrawer", "#tipDrawer", "#extGuide", "#dirPop"].forEach((s) => {
     const el = $(s);
     if (!el) return;
     el.inert = true;
@@ -2133,12 +2176,13 @@ $("#openSet").onclick = openDrawer;
 $("#closeSet").onclick = closeAllDrawers;
 if ($("#openTip")) $("#openTip").onclick = () => showDrawer("#tipDrawer", "#closeTip");
 if ($("#closeTip")) $("#closeTip").onclick = closeAllDrawers;
+if ($("#closeDirPop")) $("#closeDirPop").onclick = closeAllDrawers;
 $("#openAcct").onclick = () => openAcct();
 $("#closeAcct").onclick = closeAllDrawers;
 $("#mask").onclick = closeAllDrawers;
 
 // 弹窗满屏铺着，点卡片外面的空白等于点遮罩，一样关掉
-["#drawer", "#acctDrawer", "#histDrawer", "#cmsDrawer", "#tipDrawer", "#extGuide"].forEach((s) => {
+["#drawer", "#acctDrawer", "#histDrawer", "#cmsDrawer", "#tipDrawer", "#extGuide", "#dirPop"].forEach((s) => {
   const el = $(s);
   if (!el) return;
   el.addEventListener("mousedown", (e) => {
@@ -4829,7 +4873,7 @@ async function vipAltFlow(song, btn) {
   return true;
 }
 
-async function addMusic(list, btn) {
+async function addMusic(list, btn, presetDir) {
   if (!list.length) return;
   // 混排时一次点击里可能既有歌又有视频：各走各的管线，
   // 别把视频链接当成歌丢给音乐接口（反过来也一样）
@@ -4840,10 +4884,15 @@ async function addMusic(list, btn) {
   if (songs.length === 1 && songs[0].vip && !songs[0]._alt) {
     if (await vipAltFlow(songs[0], btn)) return;
   }
+  let taskDir = typeof presetDir === "string" ? presetDir : "";
+  if (!presetDir && cfg && cfg.out_dir_ask) {
+    taskDir = await openPicker(null, "");
+    if (!taskDir) { toast("没选位置，这次先不下", 3200); return; }
+  }
   if (songs.length && rest.length) {
     try {
-      await addMusic(songs, null);
-      await addMusic(rest, null);
+      await addMusic(songs, null, taskDir);
+      await addMusic(rest, null, taskDir);
     } finally {
       syncMusicSel();        // 按钮文案按当前选中数量重算
     }
@@ -4858,6 +4907,7 @@ async function addMusic(list, btn) {
     if (btn) { btn.disabled = true; btn.textContent = "…"; }
     try {
       const r = await post("/api/sfx/add", {
+        out_dir: taskDir,
         items: list.map((x) => ({
           url: x.download || x.url, title: x.title || "", author: x.author || "",
           platform: x.platform || "", id: x.id || "",
@@ -4914,11 +4964,10 @@ async function addMusic(list, btn) {
     }
     return;
   }
-  await ensureDir();
   const old = btn ? btn.textContent : "";
   if (btn) { btn.disabled = true; btn.textContent = "…"; }
   try {
-    const r = await post("/api/music/add", { items: list });
+    const r = await post("/api/music/add", { items: list, out_dir: taskDir });
     if (r.ok) {
       // 记下「哪首歌对应哪个任务」，搜索结果行里才能直接显示进度和结果
       (r.pairs || []).forEach((p) => {
@@ -5609,11 +5658,16 @@ async function creatorResolve(q, cursor, append, refresh, nameHint, kind) {
 async function creatorDownload(btn) {
   const list = cItems.filter((_, i) => cSel.has(i));
   if (!list.length) return;
+  let taskDir = "";
+  if (cfg && cfg.out_dir_ask) {
+    taskDir = await openPicker(null, "");
+    if (!taskDir) { toast("没选位置，这次先不下", 3200); return; }
+  }
   const old = btn.textContent;
   btn.disabled = true;
   btn.textContent = "正在加入…";
   try {
-    const r = await post("/api/creator/download", { items: list });
+    const r = await post("/api/creator/download", { items: list, out_dir: taskDir });
     const n = r.count || (r.added || []).length;
     const sk = (r.skipped || []).length;
     if (n && sk) toast(`已加入 ${n} 个下载任务，跳过 ${sk} 条（已下过或已在列表里，没重复下）`, 3600);

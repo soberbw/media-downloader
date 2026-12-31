@@ -643,6 +643,31 @@
  </div>
 </div>
 
+<!-- ---------- 下载位置：改目录 + 是否默认用这里 ---------- -->
+<div class="modal" id="dirPop" role="dialog" aria-modal="true" inert aria-label="下载位置">
+ <div class="mcard dir-card">
+  <div class="drawer-head">
+    <h3>下载位置</h3>
+    <button class="drawer-x" id="closeDirPop" title="关闭" aria-label="关闭下载位置">
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none"
+           stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+        <path d="M5 5l14 14M19 5 5 19"/>
+      </svg>
+    </button>
+  </div>
+  <div class="drawer-body dir-body">
+    <div class="row-c path-row dir-now">
+      <input id="dirPopPath" readonly aria-label="当前下载位置">
+      <button type="button" class="pick-btn" id="dirPopPick">更改…</button>
+    </div>
+    <label class="chip dir-def" id="dirDefChip">
+      <input type="checkbox" id="dirDefault" checked><i aria-hidden="true"></i><span>默认此位置</span>
+    </label>
+    <div class="hint" id="dirDefHint">勾选：以后都下载到这里；不勾选：每次下载前先选一次位置。</div>
+  </div>
+ </div>
+</div>
+
 <!-- ---------- 投喂作者：扫码请喝咖啡（许可协议要求保留，见 LICENSE 第 3.3 条） ---------- -->
 <div class="modal" id="tipDrawer" role="dialog" aria-modal="true" inert aria-label="投喂作者">
  <div class="mcard tip-card">

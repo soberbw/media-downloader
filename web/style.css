@@ -4477,6 +4477,37 @@ body.tab-creator .idle-tip { display: none; }
   white-space: nowrap;
 }
 
+/* 空状态只留一个轻量「下载位置」入口（带文件夹小图标），点击弹设置窗 */
+.idle-tip .idle-dir {
+  display: inline-flex; align-items: center; gap: 6px;
+  max-width: min(100%, 460px);
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11.5px; font-family: inherit;
+  cursor: pointer; text-decoration: none;
+  transition: border-color .14s ease, color .14s ease, background .14s ease;
+}
+.idle-tip .idle-dir:hover {
+  color: var(--text); border-color: #d6d3d1; background: #f5f4f2;
+  text-decoration: none;
+}
+.idle-dir svg { flex: 0 0 auto; color: var(--hint); }
+.idle-dir-t { flex: 0 0 auto; }
+.idle-dir-p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--hint); }
+.idle-dir-a { flex: 0 0 auto; color: var(--hint); }
+
+/* 下载位置小弹窗 */
+.dir-card { max-width: 420px; }
+.dir-body { padding: 10px 24px 22px; display: flex; flex-direction: column; gap: 12px; }
+.dir-now { align-items: stretch; }
+.dir-now input { flex: 1 1 auto; min-width: 0; }
+.dir-now .pick-btn { flex: 0 0 auto; }
+.dir-def { align-self: flex-start; }
+.dir-body .hint { font-size: 11.5px; color: var(--hint); line-height: 1.55; }
+
 .file-row { display: flex; gap: 8px; }
 .file-row input { flex: 1 1 auto; min-width: 0; }
 .file-row .pick-btn { flex: 0 0 auto; }

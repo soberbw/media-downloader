@@ -340,6 +340,13 @@ def main():
             print("!! 没能清空下载记录:", e)
 
     # 根目录说明跟着当前版本走，别留着几版之前的旧文档
+    for _docname in ("README.md",):
+        _doc = os.path.join(BASE, _docname)
+        if os.path.isfile(_doc):
+            try:
+                shutil.copy2(_doc, os.path.join(dst, _docname))
+            except Exception as e:
+                print("!! 没能更新根目录 %s: %s" % (_docname, e))
     doc = os.path.join(BASE, "使用说明.txt")
     if os.path.isfile(doc):
         try:

@@ -43,7 +43,8 @@ python tests/run_all.py --list     # 看清单和分组
 | `test_zip_gbk.py` | zip 内中文名按 GBK 存 | 好压/360/资源管理器无视 UTF-8 标志位，解压全乱码 |
 | `test_updater_icon.py` | 换图标后让桌面重读 | 别人更新完还是旧图标 |
 | `test_icon_once.py` | 每版本首次启动补刷一次，同版本不重复，失败不影响启动 | 每次启动都刷桌面会闪 |
-| `test_ext_guide.py` | 扩展安装引导的拖拽 + 三步图文 | 引导步骤和实际扩展行为对不上 |
+| `test_ext_guide.py` | 扩展安装引导的拖拽 + 三步图文、首页横幅 / 3 步引导弹窗、`setup_ext` 单步动作 | 引导步骤和实际扩展行为对不上 |
+| `test_ext_banner_ui.py` | 真浏览器：未装横幅 2.5 秒后出现、一键安装 3 步弹窗、按钮 toast、连上自动关、先不装本次隐藏 | 提醒藏太深没人看见 / 闪一下误伤老用户 |
 | `test_icon_brand.py` | 桌面母版/扩展图标/favicon 同源（需 Pillow） | 三处各画各的，任务栏和插件卡片里又糊又丑 |
 
 ## 写新测试的约定

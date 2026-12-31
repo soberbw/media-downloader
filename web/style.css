@@ -582,6 +582,12 @@ body.tab-creator .tasks-block { height: 148px; }
 .task.done .status { color: var(--ok); }
 .task.error .status, .task.partial .status { color: var(--err); }
 .task.canceled .status { color: var(--hint); }
+.task.paused .status { color: var(--muted); }
+.task.paused .bar { display: block; }
+.task.paused .bar i { background: var(--muted); transition: none; }
+#resumeAll { color: #1d6b52; }
+#resumeAll:hover:not(:disabled) { color: #14503d; }
+#resumeAll:disabled { color: #cfcbc3; }
 
 .status .err-msg {
   color: var(--err);
@@ -760,6 +766,7 @@ body.tab-creator .tasks-block { height: 148px; }
 }
 
 .rows { margin-top: 2px; }
+.set-note { margin: 4px 2px 0; font-size: 11px; line-height: 1.65; color: var(--muted); }
 
 .row {
   display: flex;
@@ -1228,7 +1235,9 @@ body.playing .toast { bottom: 84px; }
 .list-head .lh-right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 12px;
   flex: 0 0 auto;
 }
 

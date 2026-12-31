@@ -367,6 +367,7 @@ function esc(s) {
 const STATUS_TEXT = {
   queued: "排队中",
   running: "下载中",
+  paused: "已暂停",
   done: "已完成",
   error: "失败",
   canceled: "已取消",
@@ -422,6 +423,7 @@ function makeCard(t) {
       <button class="extract_audio" title="把这个视频的音轨提取成 mp3（原视频保留）" hidden>提取音频</button>
       <button class="fix" hidden></button>
       <button class="diagnose" title="复制诊断信息" aria-label="复制诊断信息" hidden>诊断</button>
+      <button class="pause" title="暂停这条下载；已下到的进度会保留，之后可以继续下" hidden>暂停</button>
       <button class="retry" title="重试">重试</button>
       <button class="cancel" title="取消">取消</button>
     </div>
@@ -460,6 +462,13 @@ function makeCard(t) {
       await poll();
     } catch (e) { toast("连不上下载器，稍后再试"); }
     finally { btn.disabled = false; }
+  };
+  el.querySelector(".pause").onclick = async () => {
+    try {
+      const r = await post("/api/pause", { id: t.id });
+      if (!r.ok) toast(r.error || "这条任务现在暂停不了");
+      await poll();
+    } catch (e) { toast("连不上下载器，稍后再试"); }
   };
   el.querySelector(".cancel").onclick = async () => {
     try { await post("/api/cancel", { id: t.id }); await poll(); }
@@ -554,6 +563,7 @@ function updateCard(el, t) {
   el.classList.toggle("done", t.status === "done");
   el.classList.toggle("partial", t.status === "partial");
   el.classList.toggle("running", t.status === "running" || t.status === "queued");
+  el.classList.toggle("paused", t.status === "paused");
   el.classList.toggle("canceled", t.status === "canceled");
   el.classList.toggle("error", t.status === "error");
 
@@ -606,6 +616,9 @@ function updateCard(el, t) {
       + (detail ? (detail === head ? "" : "详情：" + detail) : "");
     line = `<span class="err-msg" title="${esc(full || head)}">${esc(head)}`
       + (tip ? `<em>${esc(tip)}</em>` : "") + "</span>";
+  } else if (t.status === "paused") {
+    line = `${esc(t.stage || "已暂停")}${t.percent ? " · " + t.percent.toFixed(1) + "%" : ""}`
+      + (t.size ? ` · ${fmtSize(t.size)}` : "");
   } else if (t.status === "canceled") {
     line = "已取消";
   } else if (openable) {
@@ -640,13 +653,16 @@ function updateCard(el, t) {
   const diagnosis = el.querySelector(".diagnose");
   diagnosis.hidden = !failed;
   diagnosis.onclick = failed ? () => copyTaskDiagnosis(t) : null;
+  const pause = el.querySelector(".pause");
+  pause.hidden = !(t.can_pause !== false && (t.status === "queued" || t.status === "running"));
   const retry = el.querySelector(".retry");
-  const canRetry = (failed && t.error_code !== "bad_link") || t.status === "canceled";
+  const canRetry = (failed && t.error_code !== "bad_link")
+    || t.status === "canceled" || t.status === "paused";
   retry.style.display = canRetry ? "" : "none";
-  retry.textContent = t.error_code === "interrupted" ? "继续下载" : "重试";
+  retry.textContent = (t.error_code === "interrupted" || t.status === "paused") ? "继续下载" : "重试";
   retry.title = retry.textContent;
   el.querySelector(".cancel").style.display =
-    t.can_cancel !== false && (t.status === "queued" || t.status === "running") ? "" : "none";
+    t.can_cancel !== false && (t.status === "queued" || t.status === "running" || t.status === "paused") ? "" : "none";
   el.querySelector(".open").style.display = openable ? "" : "none";
   const audioSrc = /\.(mp4|mov|mkv|webm|ts|flv|m4v|avi|wmv|mpg|mpeg|3gp|m2ts|f4v|m4a|aac|wav|flac|ogg|opus|wma)$/i;
   const extractBtn = el.querySelector(".extract_audio");
@@ -817,7 +833,7 @@ let taskFilter = localStorage.getItem("taskFilter") || "all";
 
 function passFilter(t) {
   if (taskFilter === "all") return true;
-  if (taskFilter === "live") return t.status === "queued" || t.status === "running";
+  if (taskFilter === "live") return t.status === "queued" || t.status === "running" || t.status === "paused";
   return t.status === taskFilter;
 }
 
@@ -833,9 +849,10 @@ function setFilter(f) {
 }
 
 function renderStats(tasks) {
-  const c = { all: tasks.length, live: 0, done: 0, partial: 0, error: 0 };
+  const c = { all: tasks.length, live: 0, paused: 0, done: 0, partial: 0, error: 0 };
   tasks.forEach((t) => {
     if (t.status === "queued" || t.status === "running") c.live++;
+    else if (t.status === "paused") c.paused++;
     else if (c[t.status] !== undefined) c[t.status]++;
   });
   const ca = $("#cancelAll");
@@ -850,8 +867,21 @@ function renderStats(tasks) {
     ca.hidden = false;
     ca.disabled = !tasks.some((t) => (t.status === "queued" || t.status === "running") && t.can_cancel !== false);
   }
+  const pa = $("#pauseAll");
+  if (pa) {
+    pa.hidden = false;
+    pa.disabled = !tasks.some((t) => (t.status === "queued" || t.status === "running")
+      && t.can_pause !== false && t.can_cancel !== false);
+  }
+  const ra = $("#resumeAll");
+  const resumable = tasks.filter((t) => t.status === "paused"
+    || (t.status === "error" && t.error_code === "interrupted")).length;
+  if (ra) {
+    ra.hidden = resumable === 0;
+    ra.textContent = `继续全部 ${resumable}`;
+  }
   if (cb) {
-    // 只收「已结束」的记录，正在跑的不动。在「失败」档里就专管失败那一堆，
+    // 只收「已结束」的记录，正在跑的和暂停的不动。在「失败」档里就专管失败那一堆，
     // 全下完了、失败堆成山的时候不用先切回「全部」才能清。
     const ended = tasks.filter((t) => ["done", "partial", "canceled", "error"].includes(t.status));
     const failed = tasks.filter((t) => t.status === "error");
@@ -862,13 +892,14 @@ function renderStats(tasks) {
   }
   const rf = $("#retryFailed");
   if (rf) {
-    const retryable = tasks.filter((t) => t.status === "error" && t.error_code !== "bad_link").length;
+    const retryable = tasks.filter((t) => t.status === "error" && t.error_code !== "bad_link"
+      && t.error_code !== "interrupted").length;
     rf.hidden = retryable === 0 || (taskFilter !== "all" && taskFilter !== "error");
     rf.textContent = `重试失败 ${retryable}`;
   }
 
   document.querySelectorAll("#filters .flt").forEach((b) => {
-    const n = c[b.dataset.f] || 0;
+    const n = b.dataset.f === "live" ? c.live + c.paused : (c[b.dataset.f] || 0);
     if (b.dataset.f === "partial") b.hidden = n === 0 && taskFilter !== "partial";
     b.dataset.n = String(n);
     b.classList.toggle("zero", n === 0);
@@ -884,6 +915,8 @@ function syncTitle(tasks, c) {
   let t = "音视频下载器";
   if (c.live > 0) {
     t = `↓ ${c.done}/${c.done + c.live} · 音视频下载器`;
+  } else if (c.paused > 0) {
+    t = `已暂停 ${c.paused} · 音视频下载器`;
   } else if (c.error || c.partial) {
     const status = [c.error && `${c.error} 项失败`, c.partial && `${c.partial} 项部分完成`].filter(Boolean);
     t = `${status.join(" · ")} · 音视频下载器`;
@@ -2226,6 +2259,29 @@ $("#clearBtn").onclick = async () => {
     toast(onlyError ? `已清空 ${r.count} 条失败记录` : `已清理 ${r.count} 条记录`);
     // 失败清空了就别把人留在空的「失败」页上
     if (onlyError) setFilter("all");
+    await poll();
+  } catch (e) { toast("连不上下载器，稍后再试"); }
+};
+
+$("#resumeAll").onclick = async () => {
+  const btn = $("#resumeAll");
+  btn.disabled = true;
+  try {
+    const r = await post("/api/resume_all", {});
+    if (!r.ok) { toast(r.error || "没能继续下载，稍后再试"); return; }
+    toast(r.count ? `已继续 ${r.count} 条任务` : "没有暂停中的任务");
+    await poll();
+  } catch (e) { toast("连不上下载器，稍后再试"); }
+  finally { btn.disabled = false; }
+};
+
+$("#pauseAll").onclick = async () => {
+  try {
+    const r = await post("/api/pause_all", {});
+    if (!r.ok) { toast(r.error || "没能暂停，稍后再试"); return; }
+    toast(r.count
+      ? `已暂停 ${r.count} 条，进度已保留；下次打开软件点「继续全部」接着下`
+      : "没有正在下载的任务", 4200);
     await poll();
   } catch (e) { toast("连不上下载器，稍后再试"); }
 };
@@ -5056,13 +5112,12 @@ async function creatorDownload(btn) {
   btn.textContent = "正在加入…";
   try {
     const r = await post("/api/creator/download", { items: list });
-    if (r.ok) {
-      const n = r.count || (r.added || []).length;
-      const sk = (r.skipped || []).length;
-      toast(`已加入 ${n} 个下载任务` + (sk ? `，跳过 ${sk} 条` : ""));
-    } else {
-      toast(r.error || "加入失败");
-    }
+    const n = r.count || (r.added || []).length;
+    const sk = (r.skipped || []).length;
+    if (n && sk) toast(`已加入 ${n} 个下载任务，跳过 ${sk} 条（已下过或已在列表里，没重复下）`, 3600);
+    else if (n) toast(`已加入 ${n} 个下载任务`);
+    else if (sk) toast(`这 ${sk} 条之前下过或已在列表里，没有重复下`, 3600);
+    else toast(r.error || "加入失败");
   } catch (e) {
     toast("加入失败：" + (e.message || ""));
   }

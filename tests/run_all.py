@@ -66,6 +66,7 @@ CORE = [
     "test_creator.py",
     "test_hongguo.py",
     "test_audio_extract.py",
+    "test_pause_dedupe.py",
 ]
 
 # 离线组：不联网、不开浏览器、不弹窗。比核心集多一个图标测试（要 Pillow）。

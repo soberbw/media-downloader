@@ -2138,6 +2138,8 @@ class Task(object):
             "images": self.images, "count": len(self.images),
             "error_code": self.error_code, "failure_stage": self.failure_stage,
             "can_cancel": not self.finishing,
+            "can_pause": (not self.finishing
+                          and self.status in ("queued", "running")),
         }
         if self.status == "error" and self.error:
             # 允许「标题 \n 建议 \n 详情」三段式：
@@ -2181,7 +2183,8 @@ class Manager(object):
 
     _QUEUE_FIELDS = ("id", "url", "platform", "platform_name", "batch", "key", "created",
                      "title", "title_hint", "title_locked", "author", "kind", "status",
-                     "stage", "error", "error_code", "failure_stage")
+                     "stage", "error", "error_code", "failure_stage", "thumb",
+                     "duration", "referer")
 
     def _load_queue(self):
         try:
@@ -2209,15 +2212,28 @@ class Manager(object):
             t = Task(tid, url, row.get("platform") or "unknown", row.get("platform_name") or "未知平台",
                      batch, row.get("key") or "")
             for key in ("title", "title_hint", "title_locked", "author", "kind",
-                        "status", "stage", "error", "error_code", "failure_stage"):
+                        "status", "stage", "error", "error_code", "failure_stage",
+                        "thumb", "duration", "referer"):
                 if key in row:
                     setattr(t, key, row[key])
+            if not isinstance(t.thumb, str):
+                t.thumb = ""
+            if not isinstance(t.referer, str):
+                t.referer = ""
+            try:
+                t.duration = int(t.duration or 0)
+            except (TypeError, ValueError):
+                t.duration = 0
             t.created = created
-            if t.status in ("queued", "running"):
+            if t.status == "paused":
+                t.stage = "已暂停"
+                t.speed = 0
+                t.finishing = False
+            elif t.status in ("queued", "running"):
                 t.failure_stage = t.stage
                 t.status, t.stage, t.error_code = "error", "下载中断", "interrupted"
                 t.error = "上次下载没完成\n点击继续；来源支持续传时会接着下"
-            if t.status in ("error", "canceled"):
+            if t.status in ("error", "canceled", "paused"):
                 self.tasks[tid] = t
 
     def _save_queue_locked(self):
@@ -2321,9 +2337,18 @@ class Manager(object):
         with self.lock:
             if key:
                 for x in self.tasks.values():
-                    if x.key == key and (x.id in self.workers or x.status == "queued"
-                                         or (x.status == "done" and os.path.exists(x.filepath))):
-                        return None, "这条已经在列表里了"
+                    if x.key != key:
+                        continue
+                    if (x.id in self.workers or x.status in ("queued", "running", "paused")
+                            or (x.status == "done" and x.filepath
+                                and os.path.exists(x.filepath))):
+                        return None, ("这条已经在列表里了"
+                                      + ("（在「已暂停」里，点继续下载接着下）"
+                                         if x.status == "paused" else ""))
+                    # 列表里还挂着失败 / 取消 / 中断的记录：别再加一条重复的，
+                    # 让用户直接点那条的「继续下载」/「重试」，文件也能接着续传
+                    if x.status in ("error", "canceled"):
+                        return None, "这条已经在列表里了（点「继续下载」或「重试」接着下，不用重新加）"
                 # 以前下过、文件还在 → 别重复下。文件被删了则照常重下
                 for h in self.history:
                     if h.get("key") == key:
@@ -2367,6 +2392,50 @@ class Manager(object):
                     return x
         return None
 
+    def pause(self, tid):
+        """暂停一条排队中 / 下载中的任务。已下到一半的 .part 保留，继续时接着下。"""
+        with self.lock:
+            t = self.tasks.get(tid)
+            if (t and t.status in ("queued", "running") and not t.finishing):
+                t.status, t.stage = "paused", "已暂停"
+                t.speed = 0
+                self._save_queue_locked()
+                return True
+        return False
+
+    def pause_all(self):
+        """暂停全部排队中 / 下载中的任务；状态写进 queue.json，下次打开还在。"""
+        n = 0
+        with self.lock:
+            for t in self.tasks.values():
+                if t.status in ("queued", "running") and not t.finishing:
+                    t.status, t.stage = "paused", "已暂停"
+                    t.speed = 0
+                    n += 1
+            if n:
+                self._save_queue_locked()
+        return n
+
+    def resume_all(self):
+        """继续所有「已暂停」和「上次没下完」的任务。返回这次排上的条数。"""
+        with self.lock:
+            ids = [t.id for t in self.tasks.values()
+                   if t.status == "paused"
+                   or (t.status == "error" and t.error_code == "interrupted")]
+        n, left = 0, []
+        for tid in ids:            # 别在持锁时调 retry()：锁不可重入
+            if self.retry(tid):
+                n += 1
+            else:
+                left.append(tid)
+        if left:
+            # 刚点完暂停马上点继续：工作线程可能还在退出路上（最多等一个轮询周期）
+            time.sleep(0.3)
+            for tid in left:
+                if self.retry(tid):
+                    n += 1
+        return n
+
     def cancel_all(self):
         n = 0
         with self.lock:
@@ -2382,7 +2451,7 @@ class Manager(object):
     def _wait_slot(self, t):
         while True:
             with self.lock:
-                if t.status == "canceled":
+                if t.status in ("canceled", "paused"):
                     return False
                 if self.running < self.max_workers:
                     self.running += 1
@@ -2399,12 +2468,12 @@ class Manager(object):
         except Exception as e:
             raw = str(e)[:200]
             with self.lock:
-                # 用户点了取消，别把它改写成「失败」
-                if t.status == "canceled":
+                # 用户点了取消 / 暂停，别把它改写成「失败」
+                if t.status in ("canceled", "paused"):
                     return
             code, msg = task_failure(e, raw)
             with self.lock:
-                if t.status == "canceled":
+                if t.status in ("canceled", "paused"):
                     return
                 t.failure_stage = t.stage
                 t.status, t.stage = "error", "失败"
@@ -2437,7 +2506,7 @@ class Manager(object):
             t.kind = "book"
 
         with self.lock:
-            if t.status == "canceled":
+            if t.status in ("canceled", "paused"):
                 return
             t.status = "running"
             t.stage = "解析中…"
@@ -2446,8 +2515,8 @@ class Manager(object):
 
         def progress(**kw):
             with self.lock:
-                if t.status == "canceled":
-                    raise DownloadCanceled("已取消")
+                if t.status in ("canceled", "paused"):
+                    raise DownloadCanceled("已暂停" if t.status == "paused" else "已取消")
                 if kw.get("title") and not t.title_locked:
                     t.title = kw["title"]
                 if kw.get("author"):
@@ -2498,6 +2567,9 @@ class Manager(object):
             "sph_token": self.cfg.get("sph_token") or "",
         }
         res = engines.run(engines.chain_for(t.platform), t, out_dir, progress, opt)
+        with self.lock:
+            if t.status in ("canceled", "paused"):
+                return
 
         # 图集返回 (目录, 图片列表)，视频返回单个文件路径
         if isinstance(res, tuple):
@@ -2544,7 +2616,7 @@ class Manager(object):
             except Exception:
                 pass
         with self.lock:
-            if t.status == "canceled":
+            if t.status in ("canceled", "paused"):
                 return
             t.finishing = True
             t.stage, t.speed = "正在收尾…", 0
@@ -2628,9 +2700,10 @@ class Manager(object):
     def cancel(self, tid):
         with self.lock:
             t = self.tasks.get(tid)
-            if t and t.status in ("queued", "running") and not t.finishing:
+            if t and t.status in ("queued", "running", "paused") and not t.finishing:
                 t.status = "canceled"
                 t.stage = "已取消"
+                t.speed = 0
                 self._save_queue_locked()
                 return True
         return False
@@ -2639,13 +2712,17 @@ class Manager(object):
         """把当前所有失败的重新排一遍。断网/风控这类失败，一次性重试最省事。"""
         with self.lock:
             ids = [t.id for t in self.tasks.values() if t.status == "error"]
-        return sum(self.retry(tid) for tid in ids)
+        n = 0
+        for tid in ids:            # 同上：锁在 with 退出后已释放，再逐条重排
+            if self.retry(tid):
+                n += 1
+        return n
 
     def retry(self, tid):
         with self.lock:
             t = self.tasks.get(tid)
-            if (not t or t.status not in ("error", "canceled") or tid in self.workers
-                    or t.error_code == "bad_link"):
+            if (not t or t.status not in ("error", "canceled", "paused")
+                    or tid in self.workers or t.error_code == "bad_link"):
                 return False
             if t.key and any(other.key == t.key and other.id in self.workers
                              for other in self.tasks.values()):
@@ -2684,6 +2761,24 @@ class Manager(object):
                 self.tasks.clear()
                 self._save_queue_locked()
             return n
+
+    def prune_on_start(self):
+        """启动时收拾任务列表：刚下完的、普通失败的、已取消的旧记录收走，
+        但「已暂停」和「上次没下完（中断）」的留着，下次打开能直接点继续下载。
+
+        只清列表记录，history.json 和硬盘上的文件一概不动。
+        """
+        with self.lock:
+            if self.workers:
+                return 0
+            ids = [k for k, v in self.tasks.items()
+                   if not (v.status == "paused"
+                           or (v.status == "error" and v.error_code == "interrupted"))]
+            for tid in ids:
+                del self.tasks[tid]
+            if ids:
+                self._save_queue_locked()
+            return len(ids)
 
 
 def _expand_music(url):

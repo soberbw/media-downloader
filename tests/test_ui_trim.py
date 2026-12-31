@@ -335,9 +335,27 @@ def main():
             page.locator('#filters [data-f="all"]').click()
             page.wait_for_timeout(150)
 
-            # 任务卡里的「⋯」：只有失败 / 可提取音频时才露出，诊断藏在里面
+            # 任务卡：「提取音频」直接摆在操作行外面（不用进⋯），只有失败才露出「⋯」放诊断
             check(page.locator('.task[data-id="R"] .acts .more').is_hidden(),
                   "普通进行中的任务不显示「⋯」")
+            done = {"id": "D", "status": "done", "title": "下好的视频", "url": "https://example.com/d",
+                    "platform": "bilibili", "platform_name": "B站", "filepath": tmp + "/d.mp4",
+                    "size": 1048576, "stage": "已完成"}
+            page.evaluate('''([d]) => { render([d]); }''', [done])
+            page.wait_for_timeout(150)
+            ex = page.locator('.task[data-id="D"] .acts .extract_audio')
+            check(ex.is_visible() and page.locator('.task[data-id="D"] .acts > .extract_audio').count() == 1
+                  and page.locator('.task[data-id="D"] .more-pop .extract_audio').count() == 0,
+                  "「提取音频」直接摆在任务卡操作行里（不在⋯菜单里）")
+            check(page.locator('.task[data-id="D"] .acts .more').is_hidden(),
+                  "已完成的视频没有失败项，不再显示⋯")
+            calls.clear()
+            ex.click()
+            page.wait_for_timeout(250)
+            check(any(c[0] == "extract_audio" and c[1].get("id") == "D" for c in calls),
+                  "点外面的「提取音频」立刻发起提取")
+            page.evaluate('''([r, e]) => { render([r, e]); }''', [busy[0], err])
+            page.wait_for_timeout(150)
             more = page.locator('.task[data-id="E"] .acts .more')
             check(more.is_visible(), "失败任务有「⋯」")
             check(page.locator('.task[data-id="E"] .diagnose').is_hidden(),

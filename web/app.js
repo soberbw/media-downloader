@@ -428,6 +428,7 @@ function makeCard(t) {
     </div>
     <div class="acts">
       <button class="open" title="打开所在文件夹">打开</button>
+      <button class="extract_audio" title="把这个视频的音轨提取成 mp3（原视频保留）" hidden>提取音频</button>
       <button class="fix" hidden></button>
       <button class="pause" title="暂停这条下载；已下到的进度会保留，之后可以继续下" hidden>暂停</button>
       <button class="retry" title="重试">重试</button>
@@ -435,7 +436,6 @@ function makeCard(t) {
       <span class="more-wrap">
         <button class="more" title="更多操作" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">⋯</button>
         <span class="more-pop" role="menu" hidden>
-          <button class="extract_audio" role="menuitem" title="把这个视频的音轨提取成 mp3（原视频保留）" hidden>提取音频</button>
           <button class="diagnose" role="menuitem" title="复制诊断信息给开发者" hidden>复制诊断信息</button>
         </span>
       </span>
@@ -705,7 +705,7 @@ function updateCard(el, t) {
   extractBtn.hidden = !(openable && t.filepath && audioSrc.test(t.filepath));
   const moreBtn = el.querySelector(".acts .more");
   const morePop = el.querySelector(".acts .more-pop");
-  const hasMore = failed || !extractBtn.hidden;
+  const hasMore = failed;
   if (moreBtn) moreBtn.hidden = !hasMore;
   if (!hasMore && morePop) morePop.hidden = true;
 
@@ -1072,7 +1072,7 @@ function renderIdleTip() {
     + ' stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
     + '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
     + '</svg><span class="idle-dir-t">下载位置</span><span class="idle-dir-p">' + esc(dir) + '</span>'
-    + '<span class="idle-dir-a" aria-hidden="true">›</span></button>'
+    + '</button>'
     + '<button type="button" id="idleDirSet" class="idle-dir-set" title="下载位置设置：更改位置 / 默认此位置"'
     + ' aria-label="下载位置设置">'
     + '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"'

@@ -621,7 +621,8 @@ body.tab-creator .tasks-block { height: 148px; }
   border-radius: 5px;
 }
 
-.acts button:hover { background: var(--chip-bg); color: var(--text); }
+.acts button:hover:not(:disabled) { background: var(--chip-bg); color: var(--text); }
+.acts button:disabled { opacity: .55; cursor: default; }
 .acts button.ico { font-size: 14px; line-height: 1; padding: 3px 5px; }
 
 /* ---------- 弹窗（设置 / 账号 / 历史）：居中弹出，内容铺开 ---------- */
@@ -4463,42 +4464,45 @@ body.tab-creator .idle-tip { display: none; }
 }
 
 /* 空状态只留一个轻量「下载位置」胶囊：左边点开直接打开文件夹（原顶栏「打开下载位置」），
-   右边小齿轮才弹设置窗（改位置 / 默认此位置），两段共用一颗胶囊不占顶栏 */
+   右边小齿轮才弹设置窗（改位置 / 默认此位置）；不再带多余箭头，视觉上就是一颗干净的胶囊 */
 .idle-tip .idle-dir-pill {
   display: inline-flex; align-items: stretch;
   max-width: min(100%, 480px);
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  background: var(--surface);
+  height: 30px;
+  border: 1px solid rgba(28, 25, 23, .09);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .66);
+  box-shadow: 0 1px 2px rgba(28, 25, 23, .035);
   overflow: hidden;
-  transition: border-color .14s ease, background .14s ease;
+  transition: border-color .16s ease, background .16s ease, box-shadow .16s ease;
 }
 .idle-tip .idle-dir-pill:hover {
-  border-color: #d6d3d1;
-  background: #f5f4f2;
+  border-color: rgba(28, 25, 23, .16);
+  background: rgba(255, 255, 255, .9);
+  box-shadow: 0 2px 5px rgba(28, 25, 23, .05);
 }
 .idle-dir-pill button {
   display: inline-flex; align-items: center;
   border: none; background: none; padding: 0;
   font-family: inherit; font-size: 11.5px;
   color: var(--text-2); cursor: pointer;
-}
-.idle-dir-pill button:focus-visible { outline: 2px solid #c9c4bc; outline-offset: -2px; }
-.idle-tip .idle-dir { gap: 6px; padding: 5px 8px 5px 10px; min-width: 0; }
-.idle-dir svg { flex: 0 0 auto; color: var(--hint); transition: color .14s ease; }
-.idle-dir-t { flex: 0 0 auto; }
-.idle-dir-p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--hint); }
-.idle-dir-a { flex: 0 0 auto; color: var(--hint); margin-left: -1px; }
-.idle-tip .idle-dir-set {
-  flex: 0 0 auto;
-  padding: 5px 9px 5px 8px;
-  border-left: 1px solid var(--line);
-  color: var(--hint);
   transition: color .14s ease, background .14s ease;
 }
+.idle-dir-pill button:focus-visible { outline: 2px solid #c9c4bc; outline-offset: -2px; }
+.idle-tip .idle-dir { gap: 6px; padding: 0 11px 0 11px; min-width: 0; }
+.idle-dir svg { flex: 0 0 auto; color: var(--hint); transition: color .14s ease; }
+.idle-dir-t { flex: 0 0 auto; }
+.idle-dir-p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--hint); font-size: 11px; }
 .idle-tip .idle-dir:hover, .idle-tip .idle-dir-set:hover { color: var(--text); }
 .idle-tip .idle-dir:hover svg { color: var(--text-2); }
-.idle-tip .idle-dir-set:hover { background: rgba(0, 0, 0, .035); }
+.idle-tip .idle-dir-set {
+  flex: 0 0 auto;
+  width: 28px; justify-content: center;
+  padding: 0;
+  color: var(--hint);
+  box-shadow: inset 1px 0 0 rgba(28, 25, 23, .07);
+}
+.idle-tip .idle-dir-set:hover { color: var(--text); background: rgba(28, 25, 23, .045); }
 
 /* 下载位置小弹窗 */
 .dir-card { max-width: 420px; }

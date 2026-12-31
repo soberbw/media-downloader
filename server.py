@@ -41,7 +41,7 @@ import login as login_mod  # noqa: E402
 import picker  # noqa: E402
 import updater as updater_mod  # noqa: E402
 
-APP_VERSION = "1.24.40"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
+APP_VERSION = "1.24.41"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
 UPDATE_REPO = "soberbw/media-downloader"
 # 本次服务进程的随机标识：扩展探活（/api/ping）时发现它变了，就知道软件重启过，
 # 马上同步一次登录态，界面不用等 15 分钟的定时器才认出小助手

@@ -202,8 +202,9 @@ def _wbi_mixin(cfg, fresh=False):
     return mix
 
 
-_BILI_RISK_MSG = ("B站风控拦了一下（列表暂时取不到），等几秒再点「查找」重试就行；"
-                  "如果一直不行，去「账号」面板登录一下 B站，登录态更不容易被风控")
+_BILI_RISK_MSG = ("B站这会儿限流了（列表暂时取不到）：等几秒再点「查找」重试就行；"
+                  "在「账号」面板登录 B站 会更稳")
+_BILI_RISK_CODES = (-352, -412, -799)   # 风控校验失败 / 拦截 / 请求过于频繁
 _BILI_HEADERS = {
     "User-Agent": UA,
     "Accept": "application/json, text/plain, */*",
@@ -218,16 +219,19 @@ _BILI_HEADERS = {
 }
 
 
-def _bili_api(path, params, cfg, referer=BILI_REFERER, signed=True, retry=True):
+def _bili_api(path, params, cfg, referer=BILI_REFERER, signed=True, retry=True,
+              attempts=3):
     """调 B 站网页接口。
 
     `arc/search` 这类接口会间歇性回 -352（风控校验失败）或 HTTP 412（请求被拦截），
     本质是 IP/会话级的短时风控，几秒后自己就恢复。以前直接把错误抛给用户，界面上只
     剩「风控校验失败」和一片空白；这里补上浏览器头 + 匿名 buvid，被拦了等一会儿刷新
-    WBI 密钥重试（最多 3 次），仍不行再给出「等几秒再点查找」的人话提示。
+    WBI 密钥重试（最多 attempts 次），仍不行再给出「等几秒再点查找」的人话提示。
+    有备用通道的调用方（主页列表）可以传 attempts=1，被拦就立刻换通道，别硬重试。
     """
     params = dict(params or {})
-    for attempt in range(3):
+    attempts = max(1, int(attempts or 1))
+    for attempt in range(attempts):
         mix = _wbi_mixin(cfg, fresh=attempt > 0) if signed else ""
         if mix:
             qs = bili_web._signed(params, mix)
@@ -243,11 +247,11 @@ def _bili_api(path, params, cfg, referer=BILI_REFERER, signed=True, retry=True):
             with op.open(req, timeout=12) as r:
                 d = json.loads(r.read().decode("utf-8", "ignore"))
         except urllib.error.HTTPError as e:
-            if e.code in (412, 429) and attempt < 2:
+            if e.code in (412, 429) and attempt < attempts - 1:
                 _wbi_cache["at"] = 0.0
-                time.sleep(1.6 + attempt * 1.6)
+                time.sleep(0.8 + attempt * 1.0)
                 continue
-            if e.code == 412:
+            if e.code in (412, 429):
                 raise RuntimeError(_BILI_RISK_MSG)
             raise RuntimeError("B站接口没连上：%s" % str(e)[:100])
         except Exception as e:
@@ -255,15 +259,15 @@ def _bili_api(path, params, cfg, referer=BILI_REFERER, signed=True, retry=True):
         code = d.get("code")
         if code in (0, None):
             return d.get("data") or {}
-        # -352 风控 / -412 拦截：等几秒、刷新密钥再试；-403 多半是 WBI 密钥过期
-        if code in (-352, -412) and attempt < 2:
+        # -352 风控 / -412 拦截 / -799 频繁：等一会儿、刷新密钥再试；-403 多半是 WBI 密钥过期
+        if code in _BILI_RISK_CODES and attempt < attempts - 1:
             _wbi_cache["at"] = 0.0
-            time.sleep(1.6 + attempt * 1.6)
+            time.sleep(0.8 + attempt * 1.0)
             continue
         if code == -403 and signed and retry:
             _wbi_cache["at"] = 0.0
             return _bili_api(path, params, cfg, referer, signed, False)
-        if code in (-352, -412):
+        if code in _BILI_RISK_CODES:
             raise RuntimeError(_BILI_RISK_MSG)
         msg = str(d.get("message") or "返回异常")
         if code == -403:
@@ -618,11 +622,25 @@ def _bili_creator(mid, cfg, fallback_name=""):
                          referer="https://space.bilibili.com/%s" % mid)
     except Exception:
         pass
-    try:
-        stat = _bili_api("/x/relation/stat", {"vmid": mid}, cfg, signed=False,
-                         referer="https://space.bilibili.com/%s" % mid)
-    except Exception:
-        pass
+    if not info.get("name"):
+        # acc/info 被风控时用公开的 card 接口补名字 / 头像 / 粉丝（偶尔也会被限，
+        # 所以只是兜底，失败不影响下面逻辑）
+        try:
+            card = _bili_api("/x/web-interface/card", {"mid": mid}, cfg,
+                             referer="https://www.bilibili.com/", signed=False).get("card") or {}
+            if card.get("name"):
+                info = {"name": card.get("name"), "face": card.get("face"),
+                        "sign": card.get("sign")}
+                if card.get("fans") is not None:
+                    stat = {"follower": card.get("fans")}
+        except Exception:
+            pass
+    if not stat.get("follower"):
+        try:
+            stat = _bili_api("/x/relation/stat", {"vmid": mid}, cfg, signed=False,
+                             referer="https://space.bilibili.com/%s" % mid)
+        except Exception:
+            pass
     c = {
         "id": "bili:" + str(mid),
         "platform": "bilibili",
@@ -704,7 +722,7 @@ def _bili_space_search(mid, name, cfg, page, limit, order, keyword, creator=None
             "ok": True, "mode": "videos", "creator": creator,
             "items": [], "total": 0, "has_more": False, "next": "",
             "order": order, "keyword": keyword,
-            "hint": "B站主页接口被风控拦了，搜索兜底也没找到这个号的作品；稍等几秒再点「查找」重试",
+            "hint": "B站主通道这会儿限流，搜索兜底也没找到这个号的作品；稍等几秒再点「查找」重试",
         }
     has_more = bool(num_pages and last_page < num_pages)
     return {
@@ -712,25 +730,104 @@ def _bili_space_search(mid, name, cfg, page, limit, order, keyword, creator=None
         "items": collected, "total": 0, "has_more": has_more,
         "next": str(last_page + 1) if has_more else "",
         "order": order, "keyword": keyword,
-        "hint": "B站主页接口被风控拦了，先用搜索接口兜底列出（可能不全；稍等几秒再点「查找」可刷新完整列表）",
+        "hint": "B站主通道这会儿限流，先用搜索兜底列出（可能不全；稍等几秒再点「查找」可刷新完整列表）",
     }
+
+
+def _bili_space_series(mid, cfg, page=1, limit=30, order="pubdate", keyword="",
+                       creator=None):
+    """主页接口被风控时的主力备胎：`x/series/recArchivesByKeywords`。
+
+    这是 B站空间里「搜索投稿」用的接口，返回和 arc/search 一样的作品列表（bvid、
+    标题、封面、播放、发布时间、总条数、分页），风控比 arc/search 松得多，实测同一
+    时刻 arc/search 回 -799 时它照常 200。不支持排序（恒按最新发布），所以只在
+    主接口被拦时用；支持关键词过滤。
+    """
+    ps = max(5, min(30, int(limit or 30)))
+    pn = max(1, int(page or 1))
+    params = {"mid": str(mid), "keywords": keyword or "", "ps": ps, "pn": pn}
+    data = _bili_api("/x/series/recArchivesByKeywords", params, cfg,
+                     referer="https://space.bilibili.com/%s/video" % mid)
+    arcs = data.get("archives") or []
+    pg = data.get("page") or {}
+    try:
+        total = int(pg.get("total") or 0)
+    except (TypeError, ValueError):
+        total = 0
+    if creator is None:
+        creator = _bili_creator(mid, cfg,
+                                arcs[0].get("author") if arcs else "")
+    items = []
+    for a in arcs:
+        bvid = str(a.get("bvid") or "")
+        if not bvid:
+            continue
+        stat = a.get("stat") or {}
+        pic = _https(a.get("pic"))
+        items.append({
+            "id": "bilibili:" + bvid.lower(),
+            "url": "https://www.bilibili.com/video/" + bvid,
+            "title": html.unescape(str(a.get("title") or "")),
+            "author": creator["name"],
+            "cover": pic, "thumb": pic,
+            "duration": _dur(a.get("duration")),
+            "date": _fmt_date(a.get("pubdate") or a.get("ctime")),
+            "platform": "bilibili",
+            "views": int(stat.get("view") or 0),
+        })
+    if total:
+        has_more = pn * ps < total and bool(items)
+    else:
+        has_more = len(items) >= ps
+    hint = ""
+    if order and order not in ("pubdate", "default"):
+        hint = "B站主通道这会儿限流，已自动走备用通道获取（按最新发布排序，暂不支持切换排序）"
+    return {
+        "ok": True, "mode": "videos", "creator": creator,
+        "items": items, "total": total, "has_more": has_more,
+        "next": str(pn + 1) if has_more else "",
+        "order": order, "keyword": keyword,
+        "hint": hint,
+    }
+
+
+# 网页端请求空间列表时随带的「设备指纹」参数（base64 的 WebGL / 显卡字符串），
+# 和浏览器保持一致，能少触发风控校验
+_BILI_DM_IMG_STR = "V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ"
+_BILI_DM_COVER_STR = ("QU5HTEUgKEludGVsLCBJbnRlbChSKSBVSEQgR3JhcGhpY3MgNjIwICgweDAw"
+                      "MDA5RkE1KSBEaXJlY3QzRDExIHZzXzVfMCBwc181XzAsIEQzRDExKUdvb2ds"
+                      "ZSBJbmMuIChJbnRlbC")
 
 
 def _bili_space(mid, cfg, page=1, limit=30, order="pubdate", keyword="",
                 name_hint=""):
     # B站 单页最多认 50 条，ps=60 会直接报「请求错误」
     limit = max(5, min(50, int(limit or 30)))
-    params = {"mid": mid, "ps": limit, "pn": page,
-              "order": order or "pubdate", "platform": "web"}
+    # 和网页端请求保持一致：带上 dm_img_* 设备指纹参数和 web_location，少触发 -352
+    params = {"mid": mid, "ps": limit, "pn": page, "tid": 0,
+              "order": order or "pubdate", "order_avoided": "true",
+              "platform": "web", "web_location": "333.1387",
+              "dm_img_list": "[]", "dm_img_str": _BILI_DM_IMG_STR,
+              "dm_cover_img_str": _BILI_DM_COVER_STR,
+              "dm_img_inter": '{"ds":[],"wh":[0,0,0],"of":[0,0,0]}'}
     if keyword:
         params["keyword"] = keyword
     try:
-        data = _bili_api("/x/space/wbi/arc/search", params, cfg,
+        # 主接口被限流就立刻换备用通道，不在这里反复重试（越刷越容易 -799）
+        data = _bili_api("/x/space/wbi/arc/search", params, cfg, attempts=1,
                          referer="https://space.bilibili.com/%s/video" % mid)
     except RuntimeError as e:
-        # 主页接口被风控（-352 / 412）时，用搜索接口按名字兜底列一批，别让页面空着。
-        # 匿名状态下 acc/info 也可能一起被拦：优先用前端点进来时带的 UP 主名字，
-        # 有名字就不再去等 acc/info 重试，直接查搜索接口，省掉十来秒的空等。
+        # 主页接口被限流（-352 / -412 / -799）时依次兜底，别让页面空着：
+        #   1. 空间「搜索投稿」接口 recArchivesByKeywords：返回同样的作品列表 + 分页，
+        #      风控松得多（实测同一时刻 arc/search 回 -799，它照常 200），首选；
+        #   2. 搜索接口按 UP 主名字搜视频再按 mid 过滤（更旧一层备胎）。
+        # 匿名状态下 acc/info 也可能一起被拦：优先用前端点进来时带的 UP 主名字。
+        try:
+            fb = _bili_space_series(mid, cfg, page, limit, order, keyword)
+            if fb.get("items") or keyword:
+                return fb
+        except Exception:
+            pass
         fb = None
         try:
             name = str(name_hint or "").strip()

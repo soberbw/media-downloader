@@ -149,6 +149,77 @@ def test_bili_space_falls_back_to_search():
         creator._bili_creator = orig_meta
 
 
+def test_bili_space_series_fallback():
+    """主页接口限流（-799 / -352）时优先走 recArchivesByKeywords 备用通道，不再空着。"""
+    calls = []
+    orig_api = creator._bili_api
+    orig_meta = creator._bili_creator
+    try:
+        creator._bili_creator = lambda *a, **kw: {"name": "UP主A", "id": "bili:1"}
+        for code in (-799, -352):
+            def fake_api(path, params, cfg, _code=code, **kw):
+                calls.append((path, dict(params)))
+                if path.endswith("/arc/search"):
+                    raise RuntimeError(creator._BILI_RISK_MSG)
+                assert path == "/x/series/recArchivesByKeywords", path
+                return {"page": {"num": int(params.get("pn") or 1), "size": 30, "total": 45},
+                        "archives": [
+                            {"bvid": "BV1aaa", "title": "第一集", "duration": 552,
+                             "pubdate": 1700000000, "pic": "//i0.hdslb.com/a.jpg",
+                             "stat": {"view": 123}},
+                            {"bvid": "BV1bbb", "title": "第二集", "duration": 61,
+                             "pubdate": 1690000000, "stat": {"view": 9}},
+                        ]}
+            creator._bili_api = fake_api
+            r = creator._bili_space("1", {}, page=1, limit=30, order="click",
+                                    keyword="AI")
+            assert r["ok"] and len(r["items"]) == 2, r
+            assert r["items"][0]["title"] == "第一集" and r["items"][0]["duration"] == 552
+            assert r["items"][0]["views"] == 123 and r["items"][0]["author"] == "UP主A"
+            assert r["items"][0]["cover"] == "https://i0.hdslb.com/a.jpg"
+            assert r["total"] == 45 and r["has_more"] and r["next"] == "2", r
+            assert "排序" in r["hint"], r["hint"]
+            series_call = [c for c in calls if c[0] == "/x/series/recArchivesByKeywords"][-1]
+            assert series_call[1].get("keywords") == "AI", series_call
+            # 没有关键词时返回空列表批次也不能误判成搜到了东西，仍要给原错误
+            creator._bili_creator = lambda *a, **kw: {"name": "B站 UP 主", "id": "bili:1"}
+            def empty_api(path, params, cfg, **kw):
+                if path.endswith("/arc/search"):
+                    raise RuntimeError(creator._BILI_RISK_MSG)
+                return {"page": {"total": 0}, "archives": []}
+            creator._bili_api = empty_api
+            try:
+                creator._bili_space("1", {}, page=1, limit=30)
+                raise AssertionError("应该把原错误抛出来")
+            except RuntimeError as e:
+                assert "限流" in str(e), e
+            creator._bili_creator = lambda *a, **kw: {"name": "UP主A", "id": "bili:1"}
+    finally:
+        creator._bili_api = orig_api
+        creator._bili_creator = orig_meta
+
+
+def test_bili_creator_card_fallback():
+    """acc/info 被限流时，用公开的 card 接口补名字 / 头像 / 粉丝。"""
+    orig_api = creator._bili_api
+    creator._creator_meta_cache.clear()
+    try:
+        def fake_api(path, params, cfg, **kw):
+            if path.endswith("/acc/info"):
+                raise RuntimeError("B站风控")
+            if path == "/x/web-interface/card":
+                return {"card": {"name": "星球研究所", "face": "//i1.hdslb.com/f.jpg",
+                                 "sign": "热爱地球", "fans": 5929870}}
+            return {}
+        creator._bili_api = fake_api
+        c = creator._bili_creator("326427334", {})
+        assert c["name"] == "星球研究所" and c["fans"] == 5929870, c
+        assert c["avatar"] == "https://i1.hdslb.com/f.jpg" and c["desc"] == "热爱地球"
+    finally:
+        creator._bili_api = orig_api
+        creator._creator_meta_cache.clear()
+
+
 def test_bili_risk_retry():
     """风控 412 / -352 要自动等一下重试，不能直接把空白甩给用户。"""
     import io

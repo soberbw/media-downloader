@@ -169,6 +169,10 @@ check("ipcMain.on('app:recover'" in main_js and "recoverPage" in main_js
       and "/api/ping" in main_js, "服务换版期间页面断线后，壳会盯着新服务起来再接回")
 check("requestSingleInstanceLock" in main_js and "createWindow(); return;" in main_js,
       "单实例锁和空壳重建的旧保障还在")
+check("render-process-gone" in main_js and "did-fail-load" in main_js and "unresponsive" in main_js,
+      "页面加载失败 / 渲染进程崩溃 / 无响应都会自动重连重载，不再停在米黄空窗")
+check("pageStuck" in main_js and "if (pageStuck)" in main_js and "    showMain();\n" in main_js,
+      "空窗时再点桌面图标：先把窗口顶到前面，再把页面接回来（不只是 focus 空窗）")
 
 pre = read("electron/preload.js")
 check("setBackground" in pre and "quit: () => ipcRenderer.send('app:quit')" in pre

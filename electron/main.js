@@ -15,6 +15,7 @@ let closeAction = '';        // 关窗时还有任务在跑：'' 问一次 / 'tr
 let askingClose = false;     // 正在问「缩后台还是退出」，别弹出两个框
 let quitting = false;        // 真退出（不是缩托盘），关闭事件放行
 let recovering = false;      // 后台更新换服务时，自动把窗口接回新服务
+let pageStuck = false;       // 页面加载失败 / 渲染进程挂了 / 长时间无响应：点图标时强制接回来
 
 /* 数据目录：和 paths.py 的 data_dir() 同一套规则，用来读配置、找端口便签 */
 function dataDir() {
@@ -200,7 +201,23 @@ function createWindow() {
     .forEach((ev) => win.on(ev, () => scheduleHeal(true)));
   win.on('show', () => { scheduleHeal(true); tellServer('/api/winstate', { hidden: false }); });
   win.on('focus', () => scheduleHeal(false));   // 回到窗口时只重绘，不动尺寸
-  win.webContents.on('did-finish-load', () => scheduleHeal(true));
+  win.webContents.on('did-finish-load', () => { pageStuck = false; scheduleHeal(true); });
+  /* 页面变空白 / 卡死的三种情况，以前只留下一个米黄空窗，再点桌面图标也只是把空窗
+     顶到前面，永远回不来。现在自动重连重载；重连期间用户再点图标也能立刻接回来。 */
+  win.webContents.on('did-fail-load', (_e, code, _d, _u, isMainFrame) => {
+    if (!isMainFrame || code === -3) return;   // -3 是主动中止（马上下一次导航），不算失败
+    pageStuck = true;
+    if (!recovering) recoverPage();
+  });
+  win.webContents.on('render-process-gone', () => {
+    pageStuck = true;
+    if (!recovering) recoverPage();
+  });
+  win.webContents.on('unresponsive', () => {
+    pageStuck = true;
+    try { win.webContents.reload(); } catch (e) {}
+  });
+  win.webContents.on('responsive', () => { pageStuck = false; });
   // 双击拖拽区 / Win+↑ / 贴边分屏 也会最大化，这时按钮图标得跟着变
   const syncMaxState = () => {
     if (!win || win.isDestroyed()) return;
@@ -393,6 +410,11 @@ function showMain() {
   if (!win.isVisible()) win.show();
   win.focus();
   tellServer('/api/winstate', { hidden: false });
+  // 空窗 / 卡死的窗口已经没法自己好了：摆到前面后顺手把页面接回来
+  if (pageStuck) {
+    pageStuck = false;
+    if (!recovering) recoverPage();
+  }
 }
 
 function destroyTray() {
@@ -533,9 +555,7 @@ if (!gotLock) {
     }
     // 万一还是留下了空壳进程，再来一次启动就重建窗口，别再静默返回
     if (!win || win.isDestroyed()) { createWindow(); return; }
-    if (win.isMinimized()) win.restore();
-    if (!win.isVisible()) win.show();
-    win.focus();
+    showMain();
   });
 
   app.on('before-quit', () => { quitting = true; });

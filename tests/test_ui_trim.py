@@ -129,10 +129,10 @@ def main():
             check("粘贴链接就开始下载" not in tip and "支持" not in tip,
                   "空态不再堆说明句: %r" % tip)
             dirbtn = page.locator("#idleDir")
-            check(dirbtn.is_visible() and "打开目录" in dirbtn.inner_text()
-                  and tmp in (dirbtn.get_attribute("title") or "")
+            check(dirbtn.is_visible() and "下载位置" in dirbtn.inner_text()
+                  and tmp in dirbtn.inner_text()
                   and dirbtn.locator("svg").count() == 1,
-                  "空态只留带文件夹图标的「打开目录」入口（路径在悬停提示里）: %r" % dirbtn.inner_text())
+                  "空态只留带文件夹小图标的「下载位置」入口（显示当前路径）: %r" % dirbtn.inner_text())
             check(page.locator("#idleDirSet").is_visible()
                   and page.locator("#idleDirSet svg").count() == 1,
                   "胶囊右段是下载位置设置小齿轮")

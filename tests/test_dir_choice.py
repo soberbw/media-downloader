@@ -139,8 +139,8 @@ def main():
     js_dir = js[js.index("function renderIdleTip"):js.index("function armedClick")]
     check("粘贴链接就开始下载" not in js_dir and "支持 B站" not in js_dir,
           "空态不再显示说明句")
-    check("<svg" in js_dir and "打开目录" in js_dir and "已打开文件夹" not in js_dir,
-          "入口带文件夹小图标，文案就是简短的「打开目录」（当前路径放 title 提示）")
+    check("<svg" in js_dir and "idle-dir-p" in js_dir,
+          "下载位置入口带文件夹小图标和当前路径")
     check("function openDirPop" in js and "openPicker(_dirPickBtn" in js
           and 'out_dir_ask: !want' in js,
           "点入口弹窗、改位置、切换默认此位置都接上了")
@@ -154,8 +154,8 @@ def main():
           "两段式入口胶囊（打开文件夹 + 设置）和弹窗样式都在")
     check('id="openDir"' not in html and "打开下载位置" not in html
           and "function openOutDir" in js and 'id="idleDirSet"' in js.replace("'", '\"')
-          and 'id="dirPopOpen"' in html,
-          "顶栏「打开下载位置」删掉并进空态胶囊左段与弹窗「打开文件夹」")
+          and 'id="dirPopOpen"' in html and ">打开目录</button>" in html and ">更改</button>" in html,
+          "顶栏「打开下载位置」删掉并进空态胶囊左段，弹窗里是「打开目录」和「更改」")
 
     print("ALL PASS (%d)" % ok)
 

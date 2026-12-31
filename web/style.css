@@ -4466,6 +4466,7 @@ body.tab-creator .idle-tip { display: none; }
    右边小齿轮才弹设置窗（改位置 / 默认此位置），两段共用一颗胶囊不占顶栏 */
 .idle-tip .idle-dir-pill {
   display: inline-flex; align-items: stretch;
+  max-width: min(100%, 480px);
   border: 1px solid var(--line);
   border-radius: 20px;
   background: var(--surface);
@@ -4483,9 +4484,11 @@ body.tab-creator .idle-tip { display: none; }
   color: var(--text-2); cursor: pointer;
 }
 .idle-dir-pill button:focus-visible { outline: 2px solid #c9c4bc; outline-offset: -2px; }
-.idle-tip .idle-dir { gap: 6px; padding: 5px 11px 5px 10px; min-width: 0; white-space: nowrap; }
+.idle-tip .idle-dir { gap: 6px; padding: 5px 8px 5px 10px; min-width: 0; }
 .idle-dir svg { flex: 0 0 auto; color: var(--hint); transition: color .14s ease; }
 .idle-dir-t { flex: 0 0 auto; }
+.idle-dir-p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--hint); }
+.idle-dir-a { flex: 0 0 auto; color: var(--hint); margin-left: -1px; }
 .idle-tip .idle-dir-set {
   flex: 0 0 auto;
   padding: 5px 9px 5px 8px;

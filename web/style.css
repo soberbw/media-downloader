@@ -4314,19 +4314,7 @@ body:not(.shell-webview) { --titlebar: #e3e3e3; }
 }
 
 /* ================= 界面精简：顶栏 / 菜单 / 标签 ================= */
-/* 投喂放最右、视觉降一档（许可要求保留，不隐藏） */
-.head-actions .tip-btn {
-  background: transparent;
-  border-color: transparent;
-  color: var(--hint);
-  font-size: 11.5px;
-  padding: 0 8px;
-}
-.head-actions .tip-btn:hover {
-  color: var(--text-2);
-  border-color: var(--line);
-  background: var(--surface);
-}
+/* 投喂放最右（许可要求保留，不隐藏），样式跟旁边按钮一致，不单独缩字 */
 
 /* 更多操作：任务区头部和任务卡共用的一套小浮层菜单 */
 .more-wrap { position: relative; display: inline-flex; }

@@ -134,13 +134,17 @@ def main():
             page.wait_for_timeout(350)
             check(page.locator("#idleTip").is_visible(), "切回链接下载页空态提示回来")
 
-            # —— 2. 顶栏：历史 / 打开下载位置 / 设置 / 投喂（最右，弱化） ——
+            # —— 2. 顶栏：历史 / 打开下载位置 / 设置 / 投喂（最右，样式与旁边一致） ——
             order = page.evaluate(
                 '''() => [...document.querySelectorAll('.head-actions button')].map(b => b.id)''')
             check(order == ["openHist", "openDir", "openSet", "openTip"],
                   "顶栏按钮顺序：%r" % order)
-            check("tip-btn" in (page.locator("#openTip").get_attribute("class") or ""),
-                  "投喂按钮弱化成小字，不抢眼")
+            styles = page.evaluate('''() => ["openHist", "openDir", "openSet", "openTip"].map(id => {
+              const s = getComputedStyle(document.getElementById(id));
+              return [s.fontSize, s.height, s.paddingLeft, s.color, s.borderColor].join("|");
+            })''')
+            check(len(set(styles)) == 1,
+                  "投喂和旁边按钮字号 / 高度 / 内边距 / 配色完全一致: %r" % styles)
 
             # —— 3. 设置：支持网站折叠、去重/分流摘要、模板恢复默认、自定义直达、自动更新开关 ——
             page.locator("#openSet").click()

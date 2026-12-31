@@ -129,7 +129,7 @@ def slim_package(app):
     return saved
 
 
-def copytree(src, dst, skip=("__pycache__",)):
+def copytree(src, dst, skip=("__pycache__",), keep_locales=False):
     if not os.path.isdir(src):
         return
     for root, dirs, files in os.walk(src):
@@ -139,6 +139,10 @@ def copytree(src, dst, skip=("__pycache__",)):
         os.makedirs(target, exist_ok=True)
         for f in files:
             low = f.lower()
+            # Electron 只带简中 / 繁中 / 英文界面，其余语言包不用先拷进来再删
+            if (keep_locales and os.path.basename(target) == "locales"
+                    and f not in KEEP_LOCALES):
+                continue
             # 开发机就地改代码会留 *.bak-日期 / 图标刷新标记，这些不进分发包
             if low.endswith((".pyc", ".tmp")) or ".bak" in low or low.startswith(".icon_refresh"):
                 continue
@@ -256,7 +260,7 @@ def main():
     # 无边框窗口壳：把 Electron 运行时带进包里，用户不用自己装
     edist = os.path.join(BASE, "node_modules", "electron", "dist")
     if os.path.isdir(edist):
-        copytree(edist, os.path.join(app, "electron-dist"), skip=())
+        copytree(edist, os.path.join(app, "electron-dist"), skip=(), keep_locales=True)
         print("无边框窗口壳 ->", os.path.join(app, "electron-dist"))
     else:
         print("!! 没找到 Electron 运行时，窗口会回退到浏览器 --app（仍有系统标题栏）")

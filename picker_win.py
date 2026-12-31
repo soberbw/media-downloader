@@ -42,6 +42,7 @@ IID_IShellItem = _g(0x43826D1E, 0xE718, 0x42EE,
 
 FOS_PICKFOLDERS = 0x00000020
 FOS_FORCEFILESYSTEM = 0x00000040
+FOS_FILEMUSTEXIST = 0x00001000
 FOS_PATHMUSTEXIST = 0x00000800
 SIGDN_FILESYSPATH = 0x80058000
 CLSCTX_INPROC_SERVER = 0x1
@@ -139,11 +140,18 @@ def _raise_later(pid):
 
 
 def pick_folder(initial=None, title="选择下载目录", parent=None):
-    """弹系统文件夹选择框。返回绝对路径；用户取消返回空字符串。
+    """弹系统文件夹选择框。返回绝对路径；用户取消返回空字符串。"""
+    return _run_dialog(initial, title, parent, files=False)
 
-    COM 全在独立线程里初始化 / 释放，不碰调用方的 COM 状态 ——
-    服务端是 HTTP 线程池，混在一起偶尔会崩。
-    """
+
+def pick_file(initial=None, title="选择文件", parent=None):
+    """弹系统「选择文件」框（选 Cookie 文件用）。返回绝对路径；取消返回空字符串。"""
+    return _run_dialog(initial, title, parent, files=True)
+
+
+def _run_dialog(initial, title, parent, files=False):
+    """COM 全在独立线程里初始化 / 释放，不碰调用方的 COM 状态 ——
+    服务端是 HTTP 线程池，混在一起偶尔会崩。"""
     if not _LOCK.acquire(blocking=False):
         return ""
     box = {}
@@ -151,7 +159,7 @@ def pick_folder(initial=None, title="选择下载目录", parent=None):
     def run():
         com = ole32.CoInitialize(None)
         try:
-            box["path"] = _pick(initial, title, parent)
+            box["path"] = _pick(initial, title, parent, files=files)
         except Exception:
             box["path"] = ""
         finally:
@@ -169,7 +177,7 @@ def pick_folder(initial=None, title="选择下载目录", parent=None):
         _LOCK.release()
 
 
-def _pick(initial, title, parent):
+def _pick(initial, title, parent, files=False):
     dlg = c_void_p()
     hr = ole32.CoCreateInstance(byref(CLSID_FileOpenDialog), None,
                                 CLSCTX_INPROC_SERVER,
@@ -187,12 +195,17 @@ def _pick(initial, title, parent):
         opts = c_ulong()
         if _fn(dlg, _VT_GET_OPTIONS, ctypes.c_long, POINTER(c_ulong))(dlg, byref(opts)) == S_OK:
             _fn(dlg, _VT_SET_OPTIONS, ctypes.c_long, c_ulong)(
-                dlg, opts.value | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+                dlg, opts.value | (0 if files else FOS_PICKFOLDERS) | FOS_FORCEFILESYSTEM
+                | FOS_PATHMUSTEXIST | (FOS_FILEMUSTEXIST if files else 0))
 
         if title:
             _fn(dlg, _VT_SET_TITLE, ctypes.c_long, c_wchar_p)(dlg, title)
 
-        start = initial if initial and os.path.isdir(initial) else os.path.expanduser("~")
+        start = initial if initial and os.path.isdir(initial) else ""
+        if not start and files and initial and os.path.isfile(initial):
+            start = os.path.dirname(initial)
+        if not start:
+            start = os.path.expanduser("~")
         item = _shell_item(start)
         if item:
             _fn(dlg, _VT_SET_DEFAULT_FOLDER, ctypes.c_long, c_void_p)(dlg, item)

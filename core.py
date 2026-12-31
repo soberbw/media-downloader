@@ -377,6 +377,54 @@ def unique_path(path):
     return "%s (%d)%s" % (base, i, ext)
 
 
+# ---------- 按作者归档 ----------
+# 下载完把作品放进「下载目录 / 作者名 /」里，批量下某个博主的主页时不再和别的
+# 文件混成一堆。音乐按歌手、电子书按作者、音效 / 网盘 / BT / 直链各有各的归类，
+# 硬按作者分反而会散成几十个文件夹，这些不走这套。
+_AUTHOR_DIR_SKIP = {"netease", "qqmusic", "kugou", "suno", "book", "direct", "bt", "cms"}
+_AUTHOR_DIR_BAD = {"未知作者", "抖音创作者", "未知", "作者未知", "不详", "无"}
+
+
+def author_folder(platform, author, audio_label=""):
+    """能按作者归档就返回文件夹名，否则返回空串（不建文件夹、留在下载目录根下）。"""
+    pid = platform or ""
+    if pid in _AUTHOR_DIR_SKIP or pid.startswith("netdisk:"):
+        return ""
+    if audio_label == "音效":
+        return ""
+    name = re.sub(r"\s+", " ", str(author or "")).strip()
+    if not name or name in _AUTHOR_DIR_BAD:
+        return ""
+    folder = safe_name(name, 60).strip(" .-_")
+    if not folder or folder in _AUTHOR_DIR_BAD or folder.lower() == "video":
+        return ""
+    return folder
+
+
+def move_into(path, dest_dir):
+    """把下好的文件（或图集 / 网盘文件夹）连同它的附件文件夹挪进 dest_dir。
+    返回新路径；撞名自动加「 (2)」；挪不动由调用方兜底。"""
+    if not path or not os.path.exists(path):
+        return path
+    target = unique_path(os.path.join(dest_dir, os.path.basename(path)))
+    if os.path.abspath(target) == os.path.abspath(path):
+        return path
+    shutil.move(path, target)
+    if os.path.isfile(target):
+        # 封面 / 字幕 / 弹幕 / 简介收在视频的同名文件夹里（_post_process 里的
+        # gather_side_files），得跟着视频一起挪；视频撞名加了「 (2)」时文件夹也跟着改
+        old_side = os.path.join(os.path.dirname(path),
+                                os.path.splitext(os.path.basename(path))[0])
+        if os.path.isdir(old_side):
+            new_side = unique_path(os.path.join(
+                dest_dir, os.path.splitext(os.path.basename(target))[0]))
+            try:
+                shutil.move(old_side, new_side)
+            except OSError:
+                pass
+    return target
+
+
 #: 命名模板里能用的占位符。空模板 = 沿用各解析器自己的命名。
 NAME_TOKENS = ("title", "author", "platform", "date", "time", "id", "kind")
 DEFAULT_NAME_TPL = ""
@@ -589,9 +637,23 @@ def gather_side_files(path, old_stem):
     return folder if made else ""
 
 
-def http_get(url, headers=None, data=None, timeout=40):
+# 空代理 opener：一次建好反复用。国内请求一律走它，显式屏蔽系统代理和环境变量
+# 里的 HTTP(S)_PROXY，梯子开着「系统代理」时国内下载也不会白耗梯子流量。
+_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def http_get(url, headers=None, data=None, timeout=40, proxy=None):
+    """发 GET 请求。proxy 为空时直连（不吃系统代理 / 环境变量代理）。
+
+    国内站点（抖音 / 小红书 / 快手 / 网盘 / B站弹幕 / 网盘文件…）全都走这里；
+    真需要走代理的境外请求请明确传 proxy。
+    """
     req = urllib.request.Request(url, data=data, headers=headers or {})
-    return urllib.request.urlopen(req, timeout=timeout)
+    if proxy:
+        op = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+        return op.open(req, timeout=timeout)
+    return _DIRECT_OPENER.open(req, timeout=timeout)
 
 
 # ---------- 代理 ----------
@@ -771,15 +833,13 @@ def reach_overseas(timeout=1.2):
 
 def resolve_proxy(platform, cfg_proxy):
     """决定这条任务走哪个代理。
-    - 设置里填了就用设置的（老配置，界面上已经没有这一项了）
-    - 境外平台：系统代理 -> 本机常见端口上真能用的代理 -> 直连（TUN 模式）
-    - 其余情况返回 ""，表示直连，且要显式屏蔽环境变量里的代理
+    - 国内平台：一律直连（返回 ""），系统代理、环境变量代理、老配置里的代理都不用
+    - 境外平台：设置里填的代理 -> 系统代理 -> 本机常见端口上真能用的代理 -> 直连（TUN 模式）
+
+    返回 "" 表示直连；调用方据此显式屏蔽环境变量里的代理，避免国内下载被梯子带走。
     """
-    cfg_proxy = (cfg_proxy or "").strip()
-    if cfg_proxy:
-        return cfg_proxy
     if platform in OVERSEAS:
-        return system_proxy() or local_proxy() or ""
+        return (cfg_proxy or "").strip() or system_proxy() or local_proxy() or ""
     return ""
 
 
@@ -2122,6 +2182,7 @@ class Task(object):
         # 浏览器扩展嗅探过来的直链带真实页面地址：有的 CDN 只认精确 Referer，
         # 光靠链接推出来的同源根路径会被 403。普通粘贴链接时这里是空的。
         self.referer = ""
+        self.audio_label = ""       # 搜索里的「音效」：按音效原样留在下载目录根下
         self.kind = "video"         # video / images
         self.images = []            # [{i, name, size}]
         self.created = time.time()
@@ -2365,6 +2426,7 @@ class Manager(object):
             t.title_locked = bool(audio_label and title)
             if audio_label:
                 t.kind = "audio"
+                t.audio_label = audio_label
             elif pid == "book":
                 t.kind = "book"        # 提交那一刻就显示成电子书，不用等轮询
             if why:
@@ -2638,6 +2700,12 @@ class Manager(object):
                 path = self._post_process(t, path) or path
             except Exception:
                 pass
+        # 按作者归档：博主 / UP主 的作品归到「下载目录 / 作者名 /」里。
+        # 放在改名、收附件之后，附件文件夹一起搬，历史记录里记的也是新路径
+        try:
+            path = self._into_author_dir(t, out_dir, path)
+        except Exception:
+            pass
         with self.lock:
             t.filepath, t.finishing = path, False
             if failed_items:
@@ -2648,6 +2716,22 @@ class Manager(object):
                     t.stage += " · " + compat_note
                 t.percent = 100.0
         self._push_history(t)
+
+    def _into_author_dir(self, t, out_dir, path):
+        """按作者把成品归到「下载目录 / 作者名 /」；关掉开关或没有作者就留在原地。"""
+        if not self.cfg.get("author_dir", True):
+            return path
+        if t.kind == "book":
+            return path
+        folder = author_folder(t.platform, t.author, getattr(t, "audio_label", ""))
+        if not folder or not path or not os.path.exists(path):
+            return path
+        dest = os.path.join(out_dir, folder)
+        try:
+            os.makedirs(dest, exist_ok=True)
+            return move_into(path, dest)
+        except Exception:
+            return path
 
     def _post_process(self, t, path):
         if not path or not os.path.exists(path):
@@ -2884,10 +2968,12 @@ def add_blocks(manager, blocks):
             hint_ref = str(h.get("referer") or "").strip() or block_ref
             if hint_ref and not hint_ref.lower().startswith(("http://", "https://")):
                 hint_ref = ""
-            if title or author or thumb or hint_ref:
+            audio_label = str(h.get("audio_label") or "").strip()[:10]
+            if title or author or thumb or hint_ref or audio_label:
                 t, msg = manager.add(u, batch, title=title,
                                      title_hint="" if mtitle else (hint_title or str(h.get("title") or "").strip()),
-                                     author=author, thumb=thumb, referer=hint_ref)
+                                     author=author, thumb=thumb, referer=hint_ref,
+                                     audio_label=audio_label)
             else:
                 t, msg = manager.add(u, batch)
             if not t:

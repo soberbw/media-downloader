@@ -129,7 +129,7 @@ def filters(page):
       return {error, partial, all, clear:$('#clearBtn').textContent};
     }''')
     # 「取消进行中」不跟筛选走：窄窗里它一消失，标题就从两行塌回一行，整条任务列表跟着窜
-    assert result['error'] == {'ids': ['failed'], 'cancelHidden': False, 'clearHidden': True,
+    assert result['error'] == {'ids': ['failed'], 'cancelHidden': False, 'clearHidden': False,
                                'headH': result['error']['headH']}, result
     # 切筛选时标题高度必须一模一样，卡片才不会上下抖
     assert result['error']['headH'] == result['partial']['headH'] == result['all']['headH'], result
@@ -256,10 +256,14 @@ def ext_copy(page):
     assert len(result['lastLine']) >= 2, '孤字独占一行: %r' % result['lastLine']
     assert result['autoCopied'] == 'chrome://extensions', '弹提示时应自动复制: %s' % result
     assert result['recopied'] == 'chrome://extensions', '再复制按钮应仍可用: %s' % result
-    assert '已复制' in result['text'] and '已复制' in result['after'], result
+    assert '刷新' in result['text'], result
+    assert '已复制' in result['after'], result
     fallback = page.evaluate('''async () => {
       Object.defineProperty(navigator.clipboard, 'writeText', {configurable:true,
         value: async () => { throw new Error('denied'); }});
+      // 轮询可能已经把 extInfo 换回真实状态，这里重新钉一次再点
+      extInfo = {stale: true, synced: true, exists: true};
+      renderExt();
       $('#btnExtSetup').click();
       await new Promise(r => setTimeout(r, 40));
       const tip = $('#toast.on'), btn = tip.querySelector('button');

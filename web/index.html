@@ -33,11 +33,11 @@
 
   <header>
     <div class="head-actions">
+      <button class="icon-btn" id="openHist">历史</button>
+      <button class="icon-btn" id="openDir">打开下载位置</button>
+      <button class="icon-btn" id="openSet">设置<i class="dot" id="setDot" hidden></i></button>
       <!-- 许可协议要求完整保留：顶部「投喂」按钮、#tipDrawer 弹窗与 /img/tip-qr.jpg 不得删除、隐藏或替换（见 LICENSE 附加条款 1.1） -->
       <button class="icon-btn tip-btn" id="openTip" title="喜欢的话，请作者喝杯咖啡">投喂</button>
-      <button class="icon-btn" id="openHist">历史</button>
-      <button class="icon-btn" id="openDir">下载目录</button>
-      <button class="icon-btn" id="openSet">设置<i class="dot" id="setDot" hidden></i></button>
     </div>
   </header>
 
@@ -167,13 +167,12 @@
       <button id="mBatch" disabled>下载所选</button>
     </div>
     <div class="mresults" id="mResults"></div>
-    <div class="mhint" id="mMovieHint" hidden></div>
   </div>
 
   <!-- 合集 / 主页：搜创作者名字，或贴主页 / 合集链接，展开勾选批量下 -->
   <div class="music" id="creatorPanel" hidden>
     <div class="csearch">
-      <input id="cQuery" placeholder="搜创作者（B站 / 抖音 / YouTube），或直接粘贴主页 / 合集 / 分享文案（粘上就自动查）"
+      <input id="cQuery" placeholder="搜博主，或粘贴主页 / 合集链接（粘上就自动查）"
              autocomplete="off" spellcheck="false">
       <button id="cGo">查找</button>
     </div>
@@ -183,6 +182,7 @@
       <input id="cKw" placeholder="在这个号的视频里筛选（可选）" autocomplete="off" spellcheck="false">
     </div>
     <div class="mhint" id="cHint"></div>
+    <div class="ctypes-host" id="cTypesHost" hidden></div>
     <div class="mbar" id="cBar" hidden>
       <label class="mcheck">
         <input type="checkbox" id="cAll">
@@ -210,16 +210,23 @@
       </div>
       <div class="lh-right">
         <button id="resumeAll" hidden title="继续所有「已暂停」和「上次没下完」的任务，接着已有的进度下">继续全部</button>
-        <button id="retryFailed" hidden>重试失败</button>
         <button id="pauseAll" title="暂停所有排队中和下载中的任务；进度会保留，下次打开软件还能继续下载">暂停全部</button>
-        <button id="cancelAll" title="取消排队中和可取消的下载">取消进行中</button>
-        <button id="clearBtn" title="移除已结束的任务记录（已完成、部分完成、已取消、失败）；下载好的文件与历史记录都保留">清理记录</button>
+        <div class="more-wrap" id="taskMoreWrap">
+          <button id="taskMore" class="more-btn" type="button" title="更多操作" aria-label="更多操作"
+                  aria-haspopup="menu" aria-expanded="false">⋯</button>
+          <div class="more-pop" id="taskMorePop" role="menu" hidden>
+            <button type="button" id="retryFailed" role="menuitem" hidden>重试失败</button>
+            <button type="button" id="cancelAll" role="menuitem" title="取消排队中和可取消的下载">取消进行中</button>
+            <button type="button" id="clearBtn" role="menuitem" title="移除已结束的任务记录（已完成、部分完成、已取消、失败）；下载好的文件与历史记录都保留">清空已结束</button>
+          </div>
+        </div>
       </div>
     </div>
 
     <div id="tasks"></div>
   </section>
 
+  <div class="idle-tip" id="idleTip" hidden></div>
 </div>
 
 <!-- ---------- 试听播放器：全局只有一个，搜歌时点 ▶ 就能听 ---------- -->
@@ -329,7 +336,7 @@
 
       <div class="rows">
         <div class="row">
-          <span class="row-l">保存到</span>
+          <span class="row-l">下载位置</span>
           <div class="row-c path-row">
             <input id="cfgOut" placeholder="默认文件夹" title="下载好的文件都放这儿">
             <button class="pick-btn" id="pickOut">更改</button>
@@ -380,7 +387,7 @@
 
         <div class="row">
           <span class="row-l">文件名</span>
-          <div class="row-c">
+          <div class="row-c name-row">
             <select id="cfgNamePre">
               <option value="">标题</option>
               <option value="{date}_{platform}_{author}_{title}" selected>日期_平台_作者_标题</option>
@@ -388,10 +395,24 @@
               <option value="{author}_{title}">作者_标题</option>
               <option value="{date}_{title}">日期_标题</option>
             </select>
+            <label class="chip" title="按作者建文件夹：按博主 / UP主 的名字建子文件夹，比如 下载位置/星球研究所/视频.mp4；音乐、电子书、音效、网盘和直链保持原样">
+              <input type="checkbox" id="cfgAuthorDir"><i aria-hidden="true"></i><span>按作者分文件夹</span>
+            </label>
+            <button type="button" class="mini-link" id="nameCustom" title="去高级选项里改命名模板">自定义…</button>
           </div>
         </div>
       </div>
-      <div class="set-note" id="dedupeNote">不重复下载：同一个链接已在任务列表 / 历史里，或下载目录里的文件还在，就会自动跳过；文件被删除后，下次会重新下载。</div>
+      <div class="row" id="bgRow" hidden>
+        <span class="row-l">后台</span>
+        <div class="row-c">
+          <label class="chip bg-chip" id="bgChip" title="关窗口后不退出，缩到右下角托盘继续下载；点托盘图标重新打开">
+            <input type="checkbox" id="cfgBackground"><i aria-hidden="true"></i><span>关窗口后常驻后台</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="set-note" id="dedupeNote" title="同一个链接已在任务列表 / 历史里，或下载位置里的文件还在，就会自动跳过；文件被删除后，下次会重新下载。">自动去重：下过的、文件还在就跳过</div>
+      <div class="set-note" id="netSplitNote" title="国内站点（B站 / 抖音 / 小红书 / 快手 / 微博 / 音乐 / 网盘 / 短剧）一律直连，不走梯子；YouTube、TikTok、X 等境外站点才自动走系统代理或本机梯子。">省流量：国内直连，国外自动走梯子</div>
 
       <div class="upd-box">
         <div class="row">
@@ -410,7 +431,8 @@
       <div class="row row-top sup-row" id="supBox" hidden>
         <span class="row-l">支持网站</span>
         <div class="row-c">
-          <div class="sup-list" id="support"></div>
+          <button type="button" class="sup-sum" id="supSum" aria-expanded="false"></button>
+          <div class="sup-list" id="support" hidden></div>
         </div>
       </div>
 
@@ -423,7 +445,10 @@
         <div class="row row-top">
           <span class="row-l">命名模板</span>
           <div class="row-c">
-            <input id="cfgNameTpl" placeholder="留空 = 直接用视频标题" autocomplete="off" spellcheck="false">
+            <div class="tpl-row">
+              <input id="cfgNameTpl" placeholder="留空 = 直接用视频标题" autocomplete="off" spellcheck="false">
+              <button type="button" class="mini-link" id="tplReset" title="恢复成默认的 日期_平台_作者_标题">恢复默认</button>
+            </div>
             <div class="toks" id="nameToks">
               <button type="button" class="tok" data-t="{title}">标题</button>
               <button type="button" class="tok" data-t="{author}">作者</button>
@@ -437,18 +462,31 @@
           </div>
         </div>
 
-        <div class="row">
-          <span class="row-l">Cookie</span>
+        <div class="row row-top">
+          <span class="row-l wide">Cookie 文件</span>
           <div class="row-c">
-            <input id="cfgCookies" placeholder="选填，例如 D:\cookies.txt">
+            <div class="file-row">
+              <input id="cfgCookies" placeholder="选填，例如 D:\cookies.txt">
+              <button type="button" class="pick-btn" id="pickCookies">选择文件</button>
+            </div>
             <div class="hint">只在个别必须登录的网站上用得上，平时留空</div>
+          </div>
+        </div>
+
+        <div class="row">
+          <span class="row-l">更新</span>
+          <div class="row-c">
+            <label class="chip" title="有新版就在后台悄悄下好，等你不用电脑时自动换上；关掉后只能手动点「检查更新」">
+              <input type="checkbox" id="cfgAutoUpdate"><i aria-hidden="true"></i><span>后台自动更新</span>
+            </label>
+            <div class="hint">新版后台下好，空闲时自动换；关掉就只能手动检查</div>
           </div>
         </div>
 
         <div class="row" id="quitGrp" hidden>
           <span class="row-l">退出</span>
           <div class="row-c">
-            <div class="hint">关窗口就是退出。后台没退干净、进程还在时才点这里</div>
+            <div class="hint" id="quitHint">后台没退干净、进程还在时才点这里</div>
             <div class="row-btns"><button class="pick-btn" id="quitApp">彻底退出</button></div>
           </div>
         </div>
@@ -460,7 +498,8 @@
 
   <div class="drawer-foot set-foot">
     <button class="link-btn" id="openAdv">高级选项</button>
-    <button class="save-btn" id="saveCfg">完成</button>
+    <span class="auto-saved">改动自动保存</span>
+    <button class="save-btn" id="saveCfg">关闭</button>
   </div>
  </div>
 </div>
@@ -480,8 +519,8 @@
 
   <div class="drawer-body">
     <div class="acct-top">
-      <div class="at-num" id="acctNum">0<span>/0</span></div>
-      <div class="at-txt"><b>已登录</b></div>
+      <div class="at-num" id="acctNum">0</div>
+      <div class="at-txt"><b>个平台已登录</b><small id="acctMust"></small></div>
       <div class="at-prog" aria-hidden="true"><i id="acctProg"></i></div>
     </div>
 
@@ -496,23 +535,27 @@
         </span>
         <b>装一次，以后自动登录</b>
         <span class="ext-badge" id="extBadge">第一次要装</span>
-        <button type="button" class="primary" id="btnExtSetup">选中扩展文件夹</button>
+        <button type="button" class="primary" id="btnExtSetup">一键安装（30 秒）</button>
       </div>
       <div class="ext-guide" id="extHow">
-        <button type="button" class="eg-h" id="egToggle" aria-expanded="false">怎么装<svg class="eg-arrow" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" class="eg-h" id="egToggle" aria-expanded="false">
+          <span class="eg-t">怎么装？</span>
+          <span class="eg-s">3 步图解</span>
+          <span class="eg-go"><span class="eg-m-open">看步骤</span><span class="eg-m-close">收起</span><svg class="eg-arrow" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </button>
         <div class="eg-body" id="egBody" hidden>
           <div class="gsteps">
             <div class="gstep">
               <div class="gt"><span class="gn">1</span><span>在浏览器右上角点 ⋮ →「扩展程序」→「管理扩展程序」，打开扩展页。</span></div>
-              <img class="gpic" src="/img/ext-step2.png" data-full="/img/ext-page-menu.png" alt="从浏览器右上角菜单进扩展程序" loading="lazy">
+              <img class="gpic" src="/img/guide-1.webp" width="1440" height="810" alt="浏览器右上角菜单：扩展程序 → 管理扩展程序" loading="lazy">
             </div>
             <div class="gstep">
               <div class="gt"><span class="gn">2</span><span>右上角打开「开发者模式」。</span></div>
-              <img class="gpic" src="/img/ext-step3.png" data-full="/img/ext-page.png" alt="打开右上角的开发者模式" loading="lazy">
+              <img class="gpic" src="/img/guide-2.webp" width="1440" height="810" alt="扩展页右上角打开开发者模式" loading="lazy">
             </div>
             <div class="gstep">
               <div class="gt"><span class="gn">3</span><span>点左上角「加载未打包的扩展程序」（旧版叫「加载已解压」），弹窗里粘贴地址（Ctrl+V）就到；或者选中刚才那个扩展文件夹。装好后会出现在列表里。</span></div>
-              <img class="gpic" src="/img/ext-step4.png" data-full="/img/ext-page.png" alt="加载未打包的扩展程序" loading="lazy">
+              <img class="gpic" src="/img/guide-3.webp" width="1440" height="810" alt="点加载未打包的扩展程序，在弹窗里粘贴文件夹路径" loading="lazy">
             </div>
           </div>
           <div class="ghint">点任意一张图可以放大</div>
@@ -596,9 +639,9 @@
     <input id="histQ" placeholder="搜标题、文件名、作者、平台" aria-label="搜索下载历史" autocomplete="off">
     <div class="hlist" id="histList"></div>
   </div>
-  <div class="drawer-foot hfoot">
+  <div class="drawer-foot hfoot" id="histFoot">
     <button class="ghost-btn" id="exportCsv">导出 CSV</button>
-    <button class="ghost-btn" id="clearHist">清空记录</button>
+    <button class="ghost-btn" id="clearHist">清空下载历史…</button>
   </div>
  </div>
 </div>
@@ -660,7 +703,7 @@
         <span class="egs-n">2</span>
         <div class="egs-c">
           <b>打开右上角的「开发者模式」</b>
-          <img class="egs-pic" id="egPic2" src="/img/ext-step3.png" alt="打开右上角的开发者模式（截图为 Chrome，Edge 在左侧栏）">
+          <img class="egs-pic" id="egPic2" src="/img/guide-2.webp" width="1440" height="810" alt="打开右上角的开发者模式（Edge 在左侧栏）">
         </div>
       </li>
       <li class="egs-row">
@@ -672,7 +715,7 @@
             <button type="button" class="egs-btn" id="egDir">复制扩展文件夹路径</button>
             <button type="button" class="egs-link" id="egShow">在文件夹里显示</button>
           </div>
-          <img class="egs-pic" id="egPic3" src="/img/ext-step4.png" alt="加载已解压的扩展程序">
+          <img class="egs-pic" id="egPic3" src="/img/guide-3.webp" width="1440" height="810" alt="加载未打包的扩展程序，粘贴文件夹路径">
         </div>
       </li>
     </ol>
@@ -680,7 +723,7 @@
   <div class="egs-foot">
     <span class="egs-wait" id="egWait"><i class="egs-spin" aria-hidden="true"></i>装好后这里会自动变成「已连接」，不用再点别的</span>
     <span class="egs-ok" id="egOk" hidden>已连接，之后不用再装了</span>
-    <button type="button" class="egs-close" id="egDone">先关掉</button>
+    <button type="button" class="egs-close" id="egDone">稍后再说</button>
   </div>
  </div>
 </div>

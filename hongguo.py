@@ -21,8 +21,12 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.request
 
 import paths
+
+# 红果是国内站：显式直连，别跟着系统 / 环境变量代理走梯子
+_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 CACHE_TTL = 300
 
@@ -124,12 +128,11 @@ def resolve_share(url, timeout=15):
         if hit and time.time() - hit[0] < 1800:
             return dict(hit[1])
     try:
-        import urllib.request
         req = urllib.request.Request(url, headers={
             "User-Agent": _MOBILE_UA,
             "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
         })
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _DIRECT_OPENER.open(req, timeout=timeout) as r:
             final = r.geturl()
     except Exception as e:
         raise RuntimeError("红果分享链接打不开，检查网络后重试；"

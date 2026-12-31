@@ -37,19 +37,45 @@ panel = html[html.index('id="acctDrawer"'):html.index('id="histDrawer"')]
 how = panel[panel.index('id="extHow"'):panel.index('id="logins"')]
 check(how.count('class="gstep"') == 3, "三步各有一张卡片")
 check(how.count('class="gpic"') == 3, "三步各有一张图")
-check(how.count("<svg") <= 1, "图换成了真实截图，不再是手画示意图（只剩一个折叠箭头）")
-for _n in ("ext-step2", "ext-step3", "ext-step4"):
-    check(_n + ".png" in how, "第 %s 步指向自己的截图" % _n[-1])
+check(how.count("<svg") <= 1, "图是成品示意图（只有折叠箭头一个内联 svg）")
+for _i in (1, 2, 3):
+    check('src="/img/guide-%d.webp"' % _i in how, "第 %d 步用自己的那张示意图" % _i)
 check("ext-step1" not in how, "「点按钮」不再是第一步（按钮就在上面，点了才看到这页）")
-check('data-full="/img/ext-page.png"' in how and 'data-full="/img/ext-page-menu.png"' in how,
-      "点开能看整页大图（知道目标在页面哪个角落）")
+check("data-full" not in how, "图本身就是整张示意图，点开不再换成另一张")
+# 三张图必须是三张不同的图：第 2、3 步以前共用一张整页截图，点开一模一样
+check('guide-2.webp' in how.split('class="gstep"')[2] and 'guide-3.webp' in how.split('class="gstep"')[3],
+      "第 2 步是「开发者模式」，第 3 步是「加载未打包」，各画各的")
+_gpic = {}
+for _i in (1, 2, 3):
+    _p = os.path.join(ROOT, "web", "img", "guide-%d.webp" % _i)
+    check(os.path.isfile(_p), "示意图 guide-%d.webp 在包里" % _i)
+    _b = open(_p, "rb").read() if os.path.isfile(_p) else b""
+    check(_b[:4] == b"RIFF" and _b[8:12] == b"WEBP" and 20000 <= len(_b) <= 150000,
+          "guide-%d.webp 是压缩后的 WebP（%d KB，原尺寸 1440×810）" % (_i, len(_b) // 1024))
+    _gpic[_i] = _b
+check(len(set(_gpic.values())) == 3, "三张图内容互不相同（不再重复）")
+check(html.count('src="/img/guide-1.webp" width="1440" height="810"') == 1
+      and html.count('src="/img/guide-2.webp" width="1440" height="810"') == 2
+      and html.count('src="/img/guide-3.webp" width="1440" height="810"') == 2,
+      "三张图在教程和安装弹窗里共 5 处引用，尺寸统一 1440×810")
+check("管理扩展程序" in how.split('class="gstep"')[1]
+      and "开发者模式" in how.split('class="gstep"')[2]
+      and "加载未打包的扩展程序" in how.split('class="gstep"')[3],
+      "第 1 步讲菜单「扩展程序 → 管理扩展程序」，第 2 步开发者模式，第 3 步加载未打包")
+for _i in (1, 2, 3):
+    check(not os.path.isfile(os.path.join(ROOT, "web", "img", "guide-%d.svg" % _i)),
+          "旧的矢量 guide-%d.svg 已换掉" % _i)
+# 旧的糊截图（小缩图被放大）/ 重复整页图已经不用了，别留在包里
 for _n in ("ext-step2", "ext-step3", "ext-step4", "ext-page", "ext-page-menu"):
-    _p = os.path.join(ROOT, "web", "img", _n + ".png")
-    check(os.path.isfile(_p) and os.path.getsize(_p) > 1500,
-          "截图 %s 在包里（%d 字节）" % (_n, os.path.getsize(_p) if os.path.isfile(_p) else 0))
+    check(not os.path.isfile(os.path.join(ROOT, "web", "img", _n + ".png")),
+          "旧截图 %s.png 已移出包" % _n)
 check("egToggle" in how and "egBody" in how,
       "怎么装可折叠：默认收起，点一下展开")
 check("aria-expanded" in how, "折叠按钮带 aria-expanded 可达性标记")
+check("看步骤" in how and "eg-go" in how and "3 步图解" in how,
+      "折叠条写明「看步骤」并带步骤数，一眼看得出能点")
+check("eg-m-open" in how and "eg-m-close" in how and "收起" in how,
+      "展开后胶囊换成「收起」，仍可折回")
 check("点开看" not in how, "没有「点开看四步」这种已经点开还让人点的字")
 check(how.index("管理扩展程序") < how.index("开发者模式") < how.index("加载未打包"),
       "顺序是：进扩展页 → 开发者模式 → 加载文件夹")
@@ -67,8 +93,8 @@ check("管理扩展程序" in how or "扩展程序" in how, "给了从浏览器�
 check("左上角" in how, "说清了加载按钮在左上角")
 check(".crx" not in how and "zip" not in how.lower() and "改后缀" not in how,
       "没让人去拖 Chrome 已拒收的 crx / 压缩包")
-check("选中扩展文件夹" in panel and "选中刚才那个扩展文件夹" in how,
-      "按钮名和第三步说的是同一个东西")
+check("一键安装（30 秒）" in panel and 'id="btnExtSetup"' in panel,
+      "账号面板按钮统一叫「一键安装（30 秒）」，和首页横幅同一个名字")
 check('id="extFolder"' not in how and 'id="extPage"' not in how,
       "点不开的「只开文件夹 / 只开安装页」已删掉")
 check("ext-acts small" not in how, "没有残留的次要按钮行")
@@ -80,7 +106,14 @@ check(not [w for w in FLUFF if w in panel], "账号面板没混进废话")
 css = read("web/style.css")
 check(".gsteps" in css and ".gpic" in css and ".gt" in css, "图文样式已落地")
 check(".ext-guide" in css and ".eg-h" in css, "常驻的「怎么装」标题有自己的样式")
-check(".ext-guide[hidden]" in css, "装好后整块能藏起来（flex 会吃掉 [hidden]）")
+check(".ext-guide[hidden]" in css and ".eg-go" in css, "装好后整块能藏起来（flex 会吃掉 [hidden]）；展开胶囊有样式")
+eg_css = css[css.index(".eg-h {"):css.index(".eg-body {")]
+check("border: 1px solid var(--line)" in eg_css and "background: #fbfaf9" in eg_css,
+      "折叠条是整条描边浅底的按钮，不是灰色小字")
+check("color: #1c1917" in eg_css and "#a8a29e" not in eg_css.split(".eg-go")[0],
+      "主文案用深色，不再淡成提示文字")
+check('.eg-h[aria-expanded="true"] .eg-m-open { display: none; }' in css,
+      "展开后「看步骤」换「收起」靠 aria-expanded 联动")
 
 js = read("web/app.js")
 check("toast(r.msg" in js, "一键按钮原样显示服务端给的下一步")
@@ -219,6 +252,8 @@ check("复制扩展页地址并打开浏览器" in guide and "复制扩展文件
       "每步都有能一键完成的按钮，少让用户敲路径")
 check("自动变成「已连接」" in guide and "不用再点别的" in guide,
       "底部说清装好会自动认出来，不用手动点确认")
+check('id="egPic2" src="/img/guide-2.webp"' in guide and 'id="egPic3" src="/img/guide-3.webp"' in guide,
+      "引导弹窗里的两张图也换成同一套清晰的示意图（第 2、3 步不再共用一张图）")
 check("加载已解压的扩展程序" in guide and "开发者模式" in guide,
       "步骤里连按钮 / 开关的准确名字都给了")
 check(".egs-card" in css and ".ext-banner" in css and ".icon-btn .dot" in css,

@@ -76,9 +76,11 @@ def main():
             ctx = b.new_context(viewport={"width": 1280, "height": 900})
             pg = ctx.new_page()
             pg.goto(base + "/", wait_until="domcontentloaded", timeout=30000)
-            early = pg.evaluate("() => !document.querySelector('#extBanner').hidden")
-            check(early is False, "打开页面不立刻闪横幅（先给扩展 2.5 秒自报家门）")
-            pg.wait_for_selector("#extBanner", state="visible", timeout=8000)
+            pg.wait_for_selector("#extBanner", state="visible", timeout=3000)
+            # 记下这次状态，再打开时首帧就按缓存摆好（不会 2.5 秒后才把下面整块内容顶下去）
+            pg.reload(wait_until="domcontentloaded")
+            first = pg.evaluate("() => !document.querySelector('#extBanner').hidden")
+            check(first is True, "记着上次状态：再打开首帧就摆好横幅，不把页面顶一下")
             check(not pg.evaluate("() => document.querySelector('#setDot').hidden"),
                   "没装小助手：首页顶部横幅出现，设置按钮亮红点")
             dot = pg.locator("#setDot").bounding_box()

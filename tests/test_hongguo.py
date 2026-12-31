@@ -225,17 +225,26 @@ def test_share_links():
         def __exit__(self, *a):
             return False
 
-    orig = urllib.request.urlopen
-    urllib.request.urlopen = lambda req, timeout=0: Resp(final)
+    class Op(object):
+        def __init__(self, resp):
+            self.resp = resp
+
+        def open(self, req, timeout=0):
+            if self.resp is None:
+                raise AssertionError("不该再请求")
+            return self.resp
+
+    orig = hongguo._DIRECT_OPENER
+    hongguo._DIRECT_OPENER = Op(Resp(final))
     try:
         hongguo._share_cache.clear()
         got = hongguo.resolve_share(short)
         assert got["series_id"] == SID and got["vid"] == "7701288600888937497"
         # 缓存命中后不再走网络
-        urllib.request.urlopen = lambda *a, **k: (_ for _ in ()).throw(AssertionError("不该再请求"))
+        hongguo._DIRECT_OPENER = Op(None)
         assert hongguo.resolve_share(short)["series_id"] == SID
     finally:
-        urllib.request.urlopen = orig
+        hongguo._DIRECT_OPENER = orig
         hongguo._share_cache.clear()
     # 官网直链走 resolve_share 不进网络
     assert hongguo.resolve_share(hongguo.episode_url(SID, 2))["episode"] == 2

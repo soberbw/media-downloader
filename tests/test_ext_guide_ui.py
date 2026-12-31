@@ -85,16 +85,25 @@ def main():
                     "第 %d 张图被拉伸了（%dpx 拉到 %dpx），会糊" % (i + 1, nw, shown)
             log("  OK 怎么装默认收起，点开后三步齐全，截图都加载了且没被拉伸")
 
-            # 点图看大图能弹出、Esc 能关
-            pics.nth(0).evaluate("e => e.click()")   # 第一步那张就是菜单图
-            pg.wait_for_timeout(400)
-            assert pg.locator("#shotBox").is_visible(), "点了图没弹出大图"
-            src = pg.locator("#shotImg").get_attribute("src")
-            assert src and "ext-page-menu.png" in src, "大图不是整页标注图"
-            pg.keyboard.press("Escape")
-            pg.wait_for_timeout(300)
-            assert not pg.locator("#shotBox").is_visible(), "Esc 没关掉大图"
-            log("  OK 点图放大：弹的是整页标注图，Esc 能关")
+            # 点每张图都能看大图：放大显示的就是这一张示意图（第 2、3 步不再弹出同一张），Esc 能关
+            shot_srcs = []
+            for i in range(3):
+                pics.nth(i).evaluate("e => e.click()")
+                pg.wait_for_timeout(350)
+                assert pg.locator("#shotBox").is_visible(), "第 %d 张点了没弹出大图" % (i + 1)
+                src = pg.locator("#shotImg").get_attribute("src") or ""
+                assert src.endswith("/img/guide-%d.webp" % (i + 1)), \
+                    "第 %d 张点开放大的不是自己的示意图：%s" % (i + 1, src)
+                shot_srcs.append(src)
+                big = pg.locator("#shotImg").evaluate(
+                    "e => ({w: e.getBoundingClientRect().width, nw: e.naturalWidth, tag: e.tagName})")
+                assert big["w"] > 500, "第 %d 张点开不够大（%dpx），看不清" % (i + 1, big["w"])
+                assert big["nw"] == 1440, "第 %d 张不是 1440 宽的整张示意图" % (i + 1)
+                pg.keyboard.press("Escape")
+                pg.wait_for_timeout(250)
+                assert not pg.locator("#shotBox").is_visible(), "Esc 没关掉大图"
+            assert len(set(shot_srcs)) == 3, "三张图点开有重复的：%s" % shot_srcs
+            log("  OK 点图放大：三步各是各的示意图，点开够大、Esc 能关")
 
             # Esc 是两级的：关完大图再按一次会关面板，所以这里重新打开
             pg.evaluate("() => document.querySelector('#openAcct').click()")

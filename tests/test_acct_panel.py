@@ -115,13 +115,13 @@ def main():
 
             rows = pg.locator("#logins .login-row")
             assert rows.count() == 9, "行数不对：%d" % rows.count()
-            assert pg.locator("#logins .lg-list").count() == 2, "分组没合成两张卡"
-
-            # 分组标题：文字 + 数量，没有解释小字（span 一个都不许有）
-            assert pg.locator("#logins .lg-t span").count() == 0, "分组又加了解释小字"
-            head = pg.locator("#logins .lg-t").first.inner_text()
-            assert "必须登录" in head and "3" in head, "分组标题没带数量: %s" % head
-            log("  OK 两段分组、标题带数量、没有副标题小字")
+            assert pg.locator("#logins .lg-list").count() == 1, "平台没合成一个列表"
+            assert pg.locator("#logins .lg-t").count() == 0, "还在按必须/可选分组"
+            first_rows = pg.locator("#logins .login-row .nm-p").all_inner_texts()
+            assert first_rows[0] == "抖音" and "B站" in first_rows[:3], "没按常用度排序: %s" % first_rows[:5]
+            need = pg.locator("#logins .login-row .need")
+            assert need.count() == 2, "未登录的必须项没打「需登录」小标: %d" % need.count()
+            log("  OK 一个列表按常用度排，必须登录的只加「需登录」小标")
 
             # 行是一张卡里的细线分割，不是每行一个边框盒子
             r0 = rows.first.evaluate(
@@ -154,15 +154,17 @@ def main():
             assert vcol in ("rgb(246, 242, 234)",), "会员标签颜色不对: %s" % vcol
             log("  OK 账号名跟平台名同一行，VIP 标签是低调的浅米色")
 
-            # 进度条：宽度比例 ≈ 6/9
+            # 进度条：宽度比例 ≈ 必须登录里已登的 1/3
             prog = pg.evaluate(
                 "() => {const f=document.querySelector('#acctProg'),"
                 "t=f.parentElement;"
                 "return f.getBoundingClientRect().width / t.getBoundingClientRect().width;}")
-            assert abs(prog - 6 / 9) < 0.04, "进度条比例不对：%.2f" % prog
-            num = pg.inner_text("#acctNum").replace("\n", "")
-            assert num.startswith("6") and "9" in num, "顶部数字不对：%s" % num
-            log("  OK 顶部 6/9 与进度条一致（%.0f%%）" % (prog * 100))
+            assert abs(prog - 1 / 3) < 0.04, "进度条比例不对：%.2f" % prog
+            num = pg.inner_text("#acctNum").replace("\n", "").strip()
+            must = pg.inner_text("#acctMust")
+            assert num == "6", "顶部数字应是已登录总数 6：%s" % num
+            assert "3" in must and "1" in must, "必须登录说明不对：%s" % must
+            log("  OK 顶部只报已登录 6 个，进度条按必须登录的 1/3 算")
 
             # 每行只有一个「登录」按钮，退出按钮已去掉，不再占位置
             assert pg.locator('#logins button[data-act="out"]').count() == 0, \

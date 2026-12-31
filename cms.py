@@ -189,17 +189,14 @@ def _fetch(url, timeout=12, proxy=None):
     req = urllib.request.Request(url, headers={
         "User-Agent": UA, "Accept": "application/json,text/plain,*/*",
         "Accept-Language": "zh-CN,zh;q=0.9"})
-    opener = None
-    if proxy:
-        try:
-            opener = urllib.request.build_opener(
-                urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
-        except Exception:
-            opener = None
-    if opener:
-        with opener.open(req, timeout=timeout) as r:
-            return r.read().decode("utf-8", "replace")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    p = (proxy or "").strip()
+    if p:
+        handler = urllib.request.ProxyHandler({"http": p, "https": p})
+    else:
+        # 国内接口一律直连：不用系统代理、不吃环境变量里的 HTTP(S)_PROXY
+        handler = urllib.request.ProxyHandler({})
+    opener = urllib.request.build_opener(handler)
+    with opener.open(req, timeout=timeout) as r:
         return r.read().decode("utf-8", "replace")
 
 

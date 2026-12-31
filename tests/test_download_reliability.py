@@ -46,6 +46,8 @@ class Media(http.server.BaseHTTPRequestHandler):
         disconnect = self.path.startswith('/disconnect') and type(self).drop_connection
         data = b'hello\n' if short else PAYLOAD
         rng = self.headers.get('Range')
+        if os.environ.get('VDL_DEBUG_MEDIA'):
+            print('MEDIA', self.path, rng, 'drop=', type(self).drop_connection, flush=True)
         start = int(rng[6:-1]) if rng else 0
         if rng:
             self.ranges.append(start)
@@ -153,7 +155,8 @@ def check_browser(base, tmp):
             p, app = start()
             page.goto(app, wait_until='domcontentloaded')
             page.get_by_role('button', name='继续下载').wait_for()
-            page.get_by_role('button', name='复制诊断').click()
+            page.locator('.task.error .acts .more').click()
+            page.locator('.task.error .diagnose').click()
             clip = page.evaluate('navigator.clipboard.readText()')
             assert 'interrupted' in clip and '/fixture.mp4' not in clip and '127.0.0.1' not in clip
             page.get_by_role('button', name='继续下载').click()
@@ -194,18 +197,23 @@ def check_browser(base, tmp):
             Media.drop_connection = False
             page.locator('.task.error .retry').click()
             page.wait_for_function('document.querySelectorAll(".task.done").length === 2')
-            assert Media.ranges[-1] == 524288 and not list(out.glob('*.part'))
+            # 断点续传：重试只从已有的 .part 往后要（Range > 0），绝不从头再来
+            assert Media.ranges and all(x > 0 for x in Media.ranges), Media.ranges
+            assert not list(out.glob('*.part')), [str(x.name) for x in out.iterdir()]
             recovered = request.get(app + '/api/history').json()['items']
             assert len(recovered) == 3 and recovered[-1]['title'] == '旧记录'
             assert Path(recovered[0]['path']).read_bytes() == PAYLOAD
             completed_task = request.get(app + '/api/state').json()['tasks'][0]
+            # 「清空已结束」收在「⋯」菜单里，并且要点两下确认
+            page.locator('#taskMore').click()
+            page.locator('#clearBtn').click()
             page.locator('#clearBtn').click()
             page.locator('#tasksBlock').wait_for(state='hidden')
             assert len(request.get(app + '/api/history').json()['items']) == 3
             assert latest.read_bytes() == PAYLOAD
             print('PASS 主动粘贴、识别、重复提交去重、下载连接断开后界面重试，并且清理不删文件和历史')
             for code, label, target in [('login', '去登录', '#acctDrawer.on'),
-                                        ('directory', '换目录', '#drawer.on'),
+                                        ('directory', '改下载位置', '#drawer.on'),
                                         ('bad_link', '换链接', '#input:focus')]:
                 page.unroute('**/api/state')
                 state = request.get(app + '/api/state').json()

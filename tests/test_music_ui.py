@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """最终验证：三个诉求 + 边角情况
 A. 底部任务区完整可见
-B. 点下载后行内出现状态，最后是「已下好」；清空任务后再点 → 「以前下过」
+B. 点下载后行内出现状态，最后是「已完成」；清空任务后再点 → 「以前下过」
 C. 点 ▶ 能试听、暂停、停止
 D. 切回「链接下载」页没被影响
 """
@@ -65,7 +65,7 @@ def main():
             txt = pg.eval_on_selector(".msong .mst", "e => e ? e.textContent : ''")
             if txt and (not seen or seen[-1] != txt):
                 seen.append(txt)
-            if txt == "已下好":
+            if txt == "已完成":
                 break
             pg.wait_for_timeout(700)
         log("B) 行内状态:", seen)

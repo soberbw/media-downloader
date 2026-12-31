@@ -41,7 +41,7 @@ check("HarmonyOS_Sans_SC_Regular.woff2" in html, "通知卡片用同一套鸿蒙
 check("--card: rgba(251, 250, 246" in html, "米白玻璃底，跟主界面一套")
 check("backdrop-filter: blur" in html, "卡片带毛玻璃")
 check("border-radius: 14px" in html, "圆角跟主界面一致")
-check("项已下好" in html and 'id="num"' in html, "完成数量单独强调")
+check("项已完成" in html and 'id="num"' in html, "完成数量单独强调")
 check('id="act"' in html and "打开" in html, "卡片带打开按钮")
 check('id="x"' in html and "关闭" in html, "卡片带关闭按钮，不逼人等它消失")
 check('card.addEventListener("click"' in html and 'closest("#x")' in html,

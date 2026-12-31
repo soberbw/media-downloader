@@ -49,6 +49,14 @@ const $ = (s) => document.querySelector(s);
   if (shell === "electron" && window.appControls && typeof window.appControls.onOpenDir === "function") {
     window.appControls.onOpenDir(() => { const b = document.getElementById("openDir"); if (b) b.click(); });
   }
+  // 常驻后台只有桌面壳做得到（要托盘图标），浏览器里不摆这个选项
+  if (shell === "electron" && window.appControls
+      && typeof window.appControls.setBackground === "function") {
+    const bgRow = document.getElementById("bgRow");
+    if (bgRow) bgRow.hidden = false;
+    const chip = document.getElementById("bgChip");
+    if (chip) chip.hidden = false;
+  }
 })();
 
 /* ---------- 平台识别（按域名精确匹配，和后端一致） ---------- */
@@ -420,12 +428,17 @@ function makeCard(t) {
     </div>
     <div class="acts">
       <button class="open" title="打开所在文件夹">打开</button>
-      <button class="extract_audio" title="把这个视频的音轨提取成 mp3（原视频保留）" hidden>提取音频</button>
       <button class="fix" hidden></button>
-      <button class="diagnose" title="复制诊断信息" aria-label="复制诊断信息" hidden>诊断</button>
       <button class="pause" title="暂停这条下载；已下到的进度会保留，之后可以继续下" hidden>暂停</button>
       <button class="retry" title="重试">重试</button>
       <button class="cancel" title="取消">取消</button>
+      <span class="more-wrap">
+        <button class="more" title="更多操作" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">⋯</button>
+        <span class="more-pop" role="menu" hidden>
+          <button class="extract_audio" role="menuitem" title="把这个视频的音轨提取成 mp3（原视频保留）" hidden>提取音频</button>
+          <button class="diagnose" role="menuitem" title="复制诊断信息给开发者" hidden>复制诊断信息</button>
+        </span>
+      </span>
     </div>
     <div class="gallery"></div>`;
   el.querySelector(".open").onclick = () => post("/api/open", { id: t.id }).then((r) => {
@@ -474,10 +487,33 @@ function makeCard(t) {
     try { await post("/api/cancel", { id: t.id }); await poll(); }
     catch (e) { toast("连不上下载器，稍后再试"); }
   };
+  const moreBtn = el.querySelector(".more");
+  const morePop = el.querySelector(".more-pop");
+  if (moreBtn && morePop) {
+    moreBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      const open = morePop.hidden;
+      closePopMenus();
+      morePop.hidden = !open;
+      moreBtn.setAttribute("aria-expanded", String(open));
+    };
+    morePop.onclick = (ev) => ev.stopPropagation();
+  }
   return el;
 }
 
-const FIX_LABELS = { login: "去登录", bad_link: "换链接", directory: "换目录" };
+const FIX_LABELS = { login: "去登录", bad_link: "换链接", directory: "改下载位置" };
+
+/* 所有「⋯」小菜单共用：点别处 / 再点开另一个时收掉 */
+function closePopMenus(except) {
+  document.querySelectorAll(".more-pop").forEach((p) => {
+    if (p === except) return;
+    p.hidden = true;
+    const wrap = p.parentElement;
+    const btn = wrap && wrap.querySelector(".more, .more-btn");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  });
+}
 
 function focusLinkBox() {
   applyTab("video", true);
@@ -667,6 +703,11 @@ function updateCard(el, t) {
   const audioSrc = /\.(mp4|mov|mkv|webm|ts|flv|m4v|avi|wmv|mpg|mpeg|3gp|m2ts|f4v|m4a|aac|wav|flac|ogg|opus|wma)$/i;
   const extractBtn = el.querySelector(".extract_audio");
   extractBtn.hidden = !(openable && t.filepath && audioSrc.test(t.filepath));
+  const moreBtn = el.querySelector(".acts .more");
+  const morePop = el.querySelector(".acts .more-pop");
+  const hasMore = failed || !extractBtn.hidden;
+  if (moreBtn) moreBtn.hidden = !hasMore;
+  if (!hasMore && morePop) morePop.hidden = true;
 
   const fav = el.querySelector(".fav");
   // 图集没有封面，就拿第一张当缩略图
@@ -738,7 +779,7 @@ function buildGallery(el, box, t, imgs) {
 
     const save = document.createElement("button");
     save.className = "cell-save";
-    save.title = "保存这一张到下载目录";
+    save.title = "保存这一张到下载位置";
     save.textContent = "↓";
     save.onclick = (ev) => {
       ev.stopPropagation();
@@ -861,11 +902,12 @@ function renderStats(tasks) {
   const filters = $("#filters");
   if (lhRight) lhRight.style.display = tasks.length ? "" : "none";
   if (filters) filters.hidden = !tasks.length;
+  const canCancel = tasks.some((t) => (t.status === "queued" || t.status === "running") && t.can_cancel !== false);
   if (ca) {
-    // 「取消进行中」不跟着筛选走：窄窗里它一消失，标题就从两行塌回一行，
-    // 下面整条任务列表跟着往上蹿 —— 切一次筛选抖一次。没在下的就灰着，位置不动。
+    // 「取消进行中」藏在「⋯」里：点一下变「再点一次确认」，免得手滑把进度丢了
     ca.hidden = false;
-    ca.disabled = !tasks.some((t) => (t.status === "queued" || t.status === "running") && t.can_cancel !== false);
+    if (ca.dataset.armed !== "1") ca.textContent = "取消进行中";
+    ca.disabled = !canCancel;
   }
   const pa = $("#pauseAll");
   if (pa) {
@@ -887,7 +929,7 @@ function renderStats(tasks) {
     const failed = tasks.filter((t) => t.status === "error");
     const onlyErr = taskFilter === "error";
     cb.hidden = !(taskFilter === "all" || onlyErr);
-    cb.textContent = onlyErr ? "清空失败记录" : "清理记录";
+    if (cb.dataset.armed !== "1") cb.textContent = onlyErr ? "清空失败记录" : "清空已结束";
     cb.disabled = !(onlyErr ? failed.length : ended.length);
   }
   const rf = $("#retryFailed");
@@ -896,6 +938,14 @@ function renderStats(tasks) {
       && t.error_code !== "interrupted").length;
     rf.hidden = retryable === 0 || (taskFilter !== "all" && taskFilter !== "error");
     rf.textContent = `重试失败 ${retryable}`;
+    rf.disabled = !retryable;
+  }
+  // 「更多」菜单里一个能点的都没有时，整个「⋯」也收起来
+  const tm = $("#taskMore");
+  if (tm) {
+    const any = canCancel || (rf && !rf.hidden) || (cb && !cb.hidden && !cb.disabled);
+    tm.hidden = !any;
+    if (!any) { const pop = $("#taskMorePop"); if (pop) pop.hidden = true; }
   }
 
   document.querySelectorAll("#filters .flt").forEach((b) => {
@@ -939,7 +989,7 @@ function notifyDone(n) {
   if (shell === "electron" && window.appControls && typeof window.appControls.notifyDone === "function") {
     try { window.appControls.notifyDone(n, (cfg && cfg.out_dir) || ""); return; } catch (e) {}
   }
-  toast(`${n} 项已下好`, 5600, {
+  toast(`${n} 项已完成`, 5600, {
     label: "打开文件夹",
     fn: () => { const b = $("#openDir"); if (b) b.click(); },
   });
@@ -958,10 +1008,12 @@ function render(tasks) {
     if (box) box.innerHTML = "";
     selMap.clear();
     syncMusicRows(tasks);
+    renderIdleTip();
     return;
   }
   const blk = $("#tasksBlock");
   if (blk) blk.hidden = false;
+  renderIdleTip();
 
   const ids = new Set(tasks.map((t) => t.id));
   box.querySelectorAll(".task").forEach((el) => {
@@ -1000,9 +1052,59 @@ function render(tasks) {
 
 function refreshLast() { if (lastTasks.length) render(lastTasks); }
 
+/* 没任务时别留一整屏白：一句轻提示 + 一个「下载位置」入口，不堆卡片 */
+function renderIdleTip() {
+  const el = $("#idleTip");
+  if (!el) return;
+  const empty = !lastTasks.length;
+  el.hidden = !empty;
+  if (!empty) return;
+  const dir = (typeof cfg !== "undefined" && cfg && cfg.out_dir) || "";
+  if (el.dataset.sig === dir) return;
+  el.dataset.sig = dir;
+  el.innerHTML = "<span>粘贴链接就开始下载 · 支持 B站 / 抖音 / 小红书 等 20+ 站点</span>"
+    + (dir ? '<button type="button" id="idleDir" title="打开下载位置">下载位置：' + esc(dir) + " ›</button>" : "");
+  const b = $("#idleDir");
+  if (b) b.onclick = () => { const d = $("#openDir"); if (d) d.click(); };
+}
+
+/* 破坏性操作的两步确认：第一下把按钮改成「再点一次确认」，3 秒不点自动还原。
+   不弹系统 confirm，风格统一，也不用怕点错把进度 / 记录清掉。 */
+function armedClick(btn, label, fn, restore) {
+  if (btn.dataset.armed === "1") {
+    btn.dataset.armed = "";
+    clearTimeout(btn._armT);
+    if (restore) restore();
+    return fn();
+  }
+  btn.dataset.armed = "1";
+  btn.textContent = label;
+  clearTimeout(btn._armT);
+  btn._armT = setTimeout(() => {
+    btn.dataset.armed = "";
+    if (restore) restore();
+  }, 3200);
+}
+
 document.querySelectorAll("#filters .flt").forEach((b) => {
   b.addEventListener("click", () => setFilter(b.dataset.f));
 });
+
+const taskMoreBtn = $("#taskMore");
+if (taskMoreBtn) {
+  taskMoreBtn.onclick = (ev) => {
+    ev.stopPropagation();
+    const pop = $("#taskMorePop");
+    const open = pop.hidden;
+    closePopMenus(pop);
+    pop.hidden = !open;
+    taskMoreBtn.setAttribute("aria-expanded", String(open));
+  };
+  const pop = $("#taskMorePop");
+  if (pop) pop.onclick = (ev) => ev.stopPropagation();
+}
+document.addEventListener("click", () => closePopMenus());
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePopMenus(); });
 
 if ($("#retryFailed")) {
   $("#retryFailed").onclick = async () => {
@@ -1031,15 +1133,24 @@ async function post(url, body) {
 
 let pollGap = 2500;
 let appVersion = "";
+let pollFails = 0;
+let bgSynced = false;
 
 async function poll() {
   try {
     const r = await fetch("/api/state");
     const d = await r.json();
     const tasks = d.tasks || [];
+    pollFails = 0;
     applyMode(d.mode);
     render(tasks);
     cfg = d.config || {};
+    renderIdleTip();          // 配置到了：空状态里把「下载位置」入口补上
+    // 启动后把「常驻后台」同步给桌面壳（壳自己也会读 config.json，这里兜个底）
+    if (!bgSynced && window.appControls && typeof window.appControls.setBackground === "function") {
+      bgSynced = true;
+      window.appControls.setBackground(!!cfg.background);
+    }
     renderUpdateStatus(d.update);
     // 版本号先填本地的，别等联网检查时先闪一个「v—」
     if (d.version) {
@@ -1058,8 +1169,13 @@ async function poll() {
     const busy = tasks.some((t) => t.status === "running" || t.status === "queued");
     pollGap = busy ? 800 : 2500;
   } catch (e) {
-    // 服务已关闭
+    // 服务已关闭 / 正在换新版：桌面壳里连断三次就把窗口接回（新服务起来后自动重连）
     pollGap = 2500;
+    pollFails += 1;
+    if (pollFails === 3 && window.appControls
+        && typeof window.appControls.recover === "function") {
+      try { window.appControls.recover(); } catch (e2) {}
+    }
   }
 }
 
@@ -1115,8 +1231,8 @@ const PLAT_ORDER = ["douyin", "bilibili", "xiaohongshu", "kuaishou", "weibo",
 function renderSupport(list) {
   if (supportRendered) return;
   supportRendered = true;
-  const box = $("#support");
-  if (!box) return;
+  const box = $("#support"), sum = $("#supSum"), wrap = $("#supBox");
+  if (!box || !sum) return;
   const usable = list.filter((p) => p.level !== "unsupported" && p.level !== "needs-api");
   const rank = (p) => {
     const i = PLAT_ORDER.indexOf(p.id);
@@ -1136,7 +1252,20 @@ function renderSupport(list) {
     box.appendChild(el);
   });
 
-  const wrap = $("#supBox");
+  // 平铺三行太占地方：平时只留一句「抖音、B站、小红书 等 N 个站点」，点开才列全
+  const head = sorted.slice(0, 3).map((p) => p.name).join("、");
+  sum.innerHTML = "<b>" + esc(head) + "</b> 等 " + sorted.length +
+    ' 个站点<span class="arw">查看全部 ›</span>';
+  sum.setAttribute("aria-expanded", "false");
+  box.hidden = true;
+  sum.onclick = () => {
+    const open = box.hidden;
+    box.hidden = !open;
+    sum.setAttribute("aria-expanded", String(open));
+    const arw = sum.querySelector(".arw");
+    if (arw) arw.textContent = open ? "收起 ⌃" : "查看全部 ›";
+    refreshDrawerFades();
+  };
   if (wrap) wrap.hidden = !sorted.length;
 }
 
@@ -1370,12 +1499,16 @@ let lastLogged = null;
    扩展刚装会被浏览器注入页面并自报家门，所以打开页面先等 2.5 秒再决定要不要
    催装 —— 不然装过的人每次开软件都会看到横幅闪一下。 */
 const EXT_HIDE_KEY = "vdlExtHide";
-let extBannerReady = false;
+const EXT_CACHE_KEY = "vdlExtCache";
+let extCache = null;
+try { extCache = JSON.parse(localStorage.getItem(EXT_CACHE_KEY) || "null"); } catch (e) {}
+let extBannerReady = !!(extCache && !extCache.synced && !extCache.known && !extCache.stale);
 let extBannerTimer = 0;
 let guideNoted = false;
 
 function extBannerCanShow() {
-  if (!extInfo || extInfo.synced || extInfo.known || extInfo.stale) return false;
+  const inf = extInfo || extCache;
+  if (!inf || inf.synced || inf.known || inf.stale) return false;
   try { if (sessionStorage.getItem(EXT_HIDE_KEY) === "1") return false; } catch (e) {}
   return true;
 }
@@ -1399,7 +1532,7 @@ function renderExtBanner() {
       extBannerReady = true;
       applyExtBanner();
       loadLogins(true);           // 再问一次，别让扩展刚上报就白等
-    }, 2500);
+    }, extCache ? 0 : 800);
   }
   applyExtBanner();
 }
@@ -1449,6 +1582,12 @@ async function loadLogins(force) {
     const d = await r.json();
     defaultBrowser = d.default_browser || null;
     extInfo = d.extension || null;
+    if (extInfo) {
+      try {
+        extCache = { synced: !!extInfo.synced, known: !!extInfo.known, stale: !!extInfo.stale };
+        localStorage.setItem(EXT_CACHE_KEY, JSON.stringify(extCache));
+      } catch (e) {}
+    }
     renderExtBanner();
     syncExtGuide();
     const list = d.sites || [];
@@ -1472,45 +1611,33 @@ function renderLogins(sites, status) {
   const busy = status.state === "opening" || status.state === "waiting";
   box.innerHTML = "";
 
-  // 按「必须登 / 登了更好」分区，用户一眼就知道哪些能跳过
-  const groups = [
-    { t: "必须登录", list: sites.filter((s) => s.required) },
-    { t: "可选登录", list: sites.filter((s) => !s.required) },
-  ];
+  // 一个列表：按常用度排，抖音 / B站 / 小红书排最前；确实必须登录的只加一个小标签「需登录」
+  const ordered = sites.slice().sort((a, b) => loginRank(a.id) - loginRank(b.id));
+  const list = document.createElement("div");
+  list.className = "lg-list";
+  ordered.forEach((s) => list.appendChild(loginRow(s, status, busy)));
+  box.appendChild(list);
 
-  groups.forEach((g) => {
-    if (!g.list.length) return;
-    const sec = document.createElement("section");
-    sec.className = "lg-grp";
-    const h = document.createElement("div");
-    h.className = "lg-t";
-    h.textContent = g.t;
-    const n = document.createElement("i");
-    n.textContent = g.list.length;
-    h.appendChild(n);
-    sec.appendChild(h);
-    const list = document.createElement("div");
-    list.className = "lg-list";
-    g.list.forEach((s) => list.appendChild(loginRow(s, status, busy)));
-    sec.appendChild(list);
-    box.appendChild(sec);
-  });
-
+  const mustSites = sites.filter((s) => s.required);
+  const must = mustSites.length;
   const on = sites.filter((s) => s.logged_in).length;
-  const must = sites.filter((s) => s.required).length;
+  const onReq = mustSites.filter((s) => s.logged_in).length;
   const sum = $("#acctSummary");
   if (sum) {
     sum.textContent = on
-      ? `已登录 ${on} / ${sites.length} 个平台`
-      : `只有 ${must} 个平台要登录`;
+      ? `已登录 ${on} 个平台` + (must && onReq < must ? ` · 必须登录的还差 ${must - onReq} 个` : "")
+      : `只有 ${must} 个平台必须登录，其余可跳过`;
   }
   const num = $("#acctNum");
-  if (num) num.innerHTML = `${on}<span>/${sites.length}</span>`;
+  if (num) num.textContent = String(on);
+  const mustEl = $("#acctMust");
+  if (mustEl) mustEl.textContent = must ? `必须登录的 ${must} 个 · 已登 ${onReq}` : "";
   const prog = $("#acctProg");
   if (prog) {
-    const pct = sites.length ? Math.round(on * 100 / sites.length) : 0;
+    // 进度只看「必须登录的」：可选平台登不登都不影响能不能用，拿 18 当分母只会让人永远觉得差得远
+    const pct = must ? Math.round(onReq * 100 / must) : (on ? 100 : 0);
     prog.style.width = pct + "%";
-    prog.classList.toggle("full", on >= sites.length && sites.length > 0);
+    prog.classList.toggle("full", must > 0 && onReq >= must);
   }
   renderExt();
   renderLoginBar(status, busy);
@@ -1558,7 +1685,7 @@ function renderExt() {
   const btn = $("#btnExtSetup");
   if (btn) {
     btn.textContent = behind ? "刷新扩展（只需这一次）"
-      : stale ? "更新扩展" : (synced ? "重新检查" : "选中扩展文件夹");
+      : stale ? "更新扩展" : (synced ? "重新检查" : "一键安装（30 秒）");
     btn.onclick = stale
       ? refreshExt
       : (synced ? () => { loadLogins(true); toast("已重新检查"); } : setupExt);
@@ -1575,7 +1702,7 @@ function renderSyncNote() {
   const box = $("#syncNote");
   if (!box) return;
   const ls = extInfo && extInfo.last_sync;
-  if (!ls || !ls.at) { box.hidden = true; return; }
+  if (!ls || !ls.at) { box.hidden = true; box.classList.remove("open"); return; }
   const failed = ls.failed || [];
   const missing = ls.missing || [];
   const t = new Date(ls.at * 1000).toLocaleTimeString("zh-CN",
@@ -1583,28 +1710,41 @@ function renderSyncNote() {
   // 后端消息里已经带了平台名和「先去网站登一次」的尾巴，面板里精简一下
   const why = (x) => String(x.msg || "")
     .replace(x.name + " ", "").replace("，先去网站登一次", "");
-  const bits = ["上次同步 " + t + " · 成功 " + (ls.ok || 0) + " 个"];
-  if (failed.length) {
-    bits.push("没同步上：" + failed.slice(0, 3).map(
-      (x) => x.name + "：" + why(x)).join("；")
-      + (failed.length > 3 ? " 等 " + failed.length + " 个" : ""));
+  const bits = ["上次同步 " + t, "成功 " + (ls.ok || 0) + " 个"];
+  if (failed.length) bits.push(failed.length + " 个没同步上");
+  else if (missing.length) bits.push(missing.length + " 个未登录");
+  const detail = [
+    ...failed.map((x) => x.name + "：" + why(x)),
+    ...missing.map((x) => x.name + "：浏览器里还没登录它"),
+  ];
+  const open = box.classList.contains("open");
+  box.innerHTML = "";
+  const line = document.createElement("span");
+  line.innerHTML = esc(bits.join(" · ")) + (detail.length
+    ? '<span class="more">' + (open ? "收起" : "详情 ›") + "</span>" : "");
+  box.appendChild(line);
+  if (detail.length) {
+    const det = document.createElement("div");
+    det.className = "detail";
+    det.innerHTML = detail.map(esc).join("<br>");
+    box.appendChild(det);
   }
-  if (missing.length) {
-    bits.push("未登录：" + missing.slice(0, 6).map((x) => x.name).join("、")
-      + (missing.length > 6 ? " 等 " + missing.length + " 个" : ""));
-  }
-  box.textContent = bits.join(" · ");
-  box.title = [
-    ...failed.map((x) => x.name + "：" + x.msg),
-    ...missing.map((x) => x.name + "：上次同步时浏览器里还没有它的 cookie"),
-  ].join("\n");
+  box.title = detail.join("\n");
   box.classList.toggle("bad", failed.length > 0);
   box.hidden = false;
+  box.onclick = () => {
+    if (!detail.length) return;
+    const nowOpen = !box.classList.contains("open");
+    box.classList.toggle("open", nowOpen);
+    const more = box.querySelector(".more");
+    if (more) more.textContent = nowOpen ? "收起" : "详情 ›";
+    refreshDrawerFades();
+  };
 }
 
 /* 扩展更新：Chrome 不会热更新「加载未打包」的扩展代码，必须手点一次刷新。
-   点按钮时就顺手把地址写进剪贴板，弹出提示直接说「已复制」；
-   复制失败才退回手动按钮，长串地址始终不塞进提示正文。 */
+   点按钮时就顺手把地址写进剪贴板，提示只讲要做的那一步；
+   复制失败时把按钮换成「复制地址」兜底，长串地址始终不塞进提示正文。 */
 function copyExtAddress() {
   if (!navigator.clipboard || !navigator.clipboard.writeText) return Promise.reject(new Error("clipboard unavailable"));
   return navigator.clipboard.writeText("chrome://extensions");
@@ -1626,12 +1766,21 @@ function refreshExt() {
   });
   pending.catch(() => {
     const tip = $("#toast");
-    if (!tip.classList.contains("on") || !tip.textContent.startsWith("地址已复制")) return;
+    if (!tip.classList.contains("on") || tip.textContent.indexOf("只需这一次") !== 0) return;
     toast("去扩展页点「下载器同步」的刷新箭头，再回来点重新检查", 14000, {
       label: "复制地址",
       fn: retryCopyExt,
     });
   });
+}
+
+/* 登录列表的常用度顺序：最高频的排前面，新用户第一眼就能看到自己认识的平台 */
+const LOGIN_ORDER = ["douyin", "bilibili", "xiaohongshu", "kuaishou", "weibo",
+  "music_netease", "yuanbao", "music_qqmusic", "baidu", "quark", "uc", "xunlei",
+  "pan115", "123pan", "c139", "guangya", "suno", "instagram"];
+function loginRank(id) {
+  const i = LOGIN_ORDER.indexOf(id);
+  return i < 0 ? LOGIN_ORDER.length : i;
 }
 
 function loginRow(s, status, busy) {
@@ -1652,9 +1801,14 @@ function loginRow(s, status, busy) {
     ? `<em class="vip" title="${esc(acc.detail || "VIP")}">${esc(acc.detail || "VIP")}</em>` : "";
   // 已登录的站点也保留「登录」按钮：换号、刷新登录态都靠它。
   // 不再单独放「退出」——占位置，且用户在网站里退出后会重新同步覆盖，没必要在这多一个按钮。
+  // 没登录时不再写一遍「未登录」（18 行全一样，纯噪音）：只留「登录」按钮；
+  // 登录了才显示绿点 + 已登录，进行中 / 失效这种例外状态照常写出来
+  const needTag = s.required && !on && !running && !dead
+    ? '<em class="need" title="这个平台必须登录才能下">需登录</em>' : "";
+  const stHTML = (on || running || dead) ? `<span class="${stCls}">${stText}</span>` : "";
   row.innerHTML = iconHTML(s.id)
-    + `<span class="nm"><span class="nm-p">${esc(acctName(s))}</span>${who}${vip}</span>`
-    + `<span class="${stCls}">${stText}</span>`
+    + `<span class="nm"><span class="nm-p">${esc(acctName(s))}</span>${needTag}${who}${vip}</span>`
+    + stHTML
     + `<span class="acts">`
     + `<button type="button" data-act="login" title="打开${esc(acctName(s))}登录页，登录完这边会自动显示">登录</button>`
     + `</span>`;
@@ -1852,7 +2006,20 @@ function openDrawer() {
   $("#cfgSubs").checked = !!cfg.down_subs;
   $("#cfgDanmaku").checked = !!cfg.save_danmaku;   // 默认关
   $("#cfgDesc").checked = !!cfg.save_desc;         // 默认关
+  if ($("#cfgAuthorDir")) $("#cfgAuthorDir").checked = cfg.author_dir !== false;   // 默认开
+  if ($("#cfgBackground")) $("#cfgBackground").checked = !!cfg.background;        // 默认关
+  if ($("#cfgAutoUpdate")) $("#cfgAutoUpdate").checked = cfg.auto_update !== false; // 默认开
+  syncQuitHint();
   loadLogins(true);          // 只为刷新「已登录 n/8」这行摘要
+}
+
+/* 「常驻后台」开关旁边的说明跟着状态变：开了就别再写「关窗口就是退出」 */
+function syncQuitHint() {
+  const box = $("#cfgBackground"), hint = $("#quitHint");
+  if (!box || !hint) return;
+  hint.textContent = box.checked
+    ? "关窗口后缩到右下角托盘继续下载，点托盘图标回到这里；要退出用「彻底退出」。"
+    : "关窗口就是退出；后台没退干净、进程还在时才点这里。";
 }
 
 /* pid 是可选的：从「去登录」提示跳过来时，直接滚到那家平台并闪一下，
@@ -2078,12 +2245,17 @@ function renderUpdateStatus(u) {
   const msg = $("#updMsg"), bar = $("#updBar"), tip = $("#updTip"), btn = $("#checkUpd");
   const state = u.state || "idle";
   if (u.current && $("#curVer")) $("#curVer").textContent = "v" + u.current;
+  // 有任务在排队 / 下载 / 暂停时先别让人点「现在就换」：换了这批就断了，等它自己下完换
+  const busy = (lastTasks || []).some((t) => t.status === "queued" || t.status === "running" || t.status === "paused");
+  if (state !== "idle" && msg) msg.dataset.pin = "";
   if (msg) {
-    if (state === "idle") msg.textContent = u.detail || "";
+    if (state === "idle") msg.textContent = u.detail || msg.dataset.pin || "";
     else if (state === "checking") msg.textContent = "正在检查…";
     else if (state === "downloading") msg.textContent = "正在下载新版 " + Math.round(u.percent || 0) + "%";
-    else if (state === "waiting")
-      msg.innerHTML = "新版已下好，会在你不用的时候自动换上 · <a href=\"#\" id=\"updNow\">现在就换</a>";
+    else if (state === "waiting") {
+      if (busy) msg.textContent = "新版已下好，下完这批会自动换上";
+      else msg.innerHTML = "新版已下好，会在你不用的时候自动换上 · <a href=\"#\" id=\"updNow\">现在就换</a>";
+    }
     else if (state === "applying") msg.textContent = "正在更新，马上回来…";
     else if (state === "done") msg.textContent = u.detail || "已更新好";
     else msg.innerHTML = (u.detail || "更新没成") +
@@ -2111,7 +2283,7 @@ function renderUpdateStatus(u) {
 async function checkUpdate(manual) {
   const msg = $("#updMsg");
   const btn = $("#checkUpd");
-  if (manual && msg) msg.textContent = "正在检查…";
+  if (manual && msg) { msg.textContent = "正在检查…"; msg.dataset.pin = ""; }
   // 点下去要有反应：网络差的时候检查要等几秒，按钮不转圈用户就以为没点上
   if (manual && btn) {
     btn.disabled = true;
@@ -2129,7 +2301,7 @@ async function checkUpdate(manual) {
       return;
     }
     if (!r.has_update) {
-      if (msg) msg.textContent = "已是最新版";
+      if (msg) { msg.textContent = "已是最新版"; msg.dataset.pin = "已是最新版"; }
       const bar = $("#updBar"), tip = $("#updTip");
       if (bar) bar.hidden = true;
       if (tip) tip.hidden = true;
@@ -2160,16 +2332,21 @@ async function checkUpdate(manual) {
 if ($("#checkUpd")) $("#checkUpd").onclick = () => checkUpdate(true);
 
 $("#pickOut").onclick = async () => {
-  const p = await openPicker($("#pickOut"), "浏览");
+  const p = await openPicker($("#pickOut"), "更改");
   if (!p) return;
   $("#cfgOut").value = p;
-  if (await saveDir(p)) toast("下载目录已改成 " + p, 3200);
+  if (await saveDir(p)) toast("下载位置已改成 " + p, 3200);
 };
 
 $("#quitApp").onclick = async () => {
   const btn = $("#quitApp");
   btn.textContent = "正在退出…";
   btn.disabled = true;
+  // 桌面壳里走壳的退出：能正确越过「常驻后台」把托盘和进程一起收掉
+  if (window.appControls && typeof window.appControls.quit === "function") {
+    try { window.appControls.quit(); } catch (e) {}
+    return;
+  }
   try { await post("/api/quit_now", {}); } catch (e) {}
   // 服务端会关掉，这里给个兜底提示
   setTimeout(() => {
@@ -2194,9 +2371,11 @@ function collectCfg() {
     down_subs: $("#cfgSubs").checked,
     save_danmaku: $("#cfgDanmaku").checked,
     save_desc: $("#cfgDesc").checked,
+    author_dir: $("#cfgAuthorDir") ? $("#cfgAuthorDir").checked : true,
   };
   // 高级页里才有的项：没渲染就不发，别把已有配置读成空
   if ($("#cfgCookies")) out.cookies_file = $("#cfgCookies").value.trim();
+  if ($("#cfgAutoUpdate")) out.auto_update = $("#cfgAutoUpdate").checked;
   return out;
 }
 
@@ -2224,9 +2403,83 @@ function nameTplNow() {
  ["#cfgSubs", () => ({ down_subs: $("#cfgSubs").checked })],
  ["#cfgDanmaku", () => ({ save_danmaku: $("#cfgDanmaku").checked })],
  ["#cfgDesc", () => ({ save_desc: $("#cfgDesc").checked })],
+ ["#cfgAuthorDir", () => ({ author_dir: $("#cfgAuthorDir").checked })],
 ].forEach(([sel, get]) => {
   const el = $(sel);
   if (el) el.addEventListener("change", () => pushCfg(get()));
+});
+
+// 后台自动更新：改完立刻存；后端收到 true 会马上查一次
+const autoUpdEl = $("#cfgAutoUpdate");
+if (autoUpdEl) autoUpdEl.addEventListener("change", () => {
+  pushCfg({ auto_update: autoUpdEl.checked });
+  if ($("#updMsg")) $("#updMsg").dataset.pin = "";
+  toast(autoUpdEl.checked ? "已开启后台自动更新：空闲时自动换新版"
+    : "已关闭后台自动更新：想更新时点「检查更新」", 3200);
+});
+
+// 命名模板：恢复默认
+const tplReset = $("#tplReset");
+if (tplReset) tplReset.onclick = () => {
+  const inp = $("#cfgNameTpl");
+  if (!inp) return;
+  inp.value = "{date}_{platform}_{author}_{title}";
+  syncNameUI();
+  pushCfg({ name_tpl: inp.value });
+  toast("已恢复默认命名模板");
+};
+
+// 常用页「文件名」旁边的「自定义…」：直达高级页的模板输入框
+const nameCustom = $("#nameCustom");
+if (nameCustom) nameCustom.onclick = () => {
+  setPane(true);
+  const inp = $("#cfgNameTpl");
+  if (inp) { inp.focus({ preventScroll: true }); inp.scrollIntoView({ block: "nearest" }); }
+};
+
+// Cookie 文件：用系统「选择文件」对话框，不用手打路径
+const pickCookies = $("#pickCookies");
+if (pickCookies) pickCookies.onclick = async () => {
+  const inp = $("#cfgCookies");
+  pickCookies.disabled = true;
+  pickCookies.textContent = "对话框已打开…";
+  let r = null;
+  try { r = await post("/api/pickfile", { path: (inp && inp.value.trim()) || "" }); } catch (e) {}
+  pickCookies.disabled = false;
+  pickCookies.textContent = "选择文件";
+  if (!r || !r.ok || !r.path) {
+    if (r && r.error) toast(r.error, 3200);
+    return;
+  }
+  if (inp) inp.value = r.path;
+  await pushCfg({ cookies_file: r.path });
+  toast("已选择 Cookie 文件");
+};
+
+// 常驻后台：改完立刻存，并当场告诉桌面壳（关窗口缩托盘还是退出）
+const bgEl = $("#cfgBackground");
+if (bgEl) bgEl.addEventListener("change", () => {
+  const on = bgEl.checked;
+  // 手动改了常驻后台，就把「上次记住的关窗选择」清掉：以后按新偏好来，有任务再问
+  pushCfg(on ? { background: true } : { background: false, close_action: "" });
+  if (window.appControls && typeof window.appControls.setBackground === "function") {
+    window.appControls.setBackground(on);
+  }
+  syncQuitHint();
+  toast(on ? "已开启常驻后台：关窗口后会缩到托盘继续下载"
+           : "已关闭常驻后台：关窗口即退出", 3200);
+});
+
+// 浏览器模式（没有桌面壳）也把「窗口是不是最小化了」告诉服务端，方便挑更新时机
+document.addEventListener("visibilitychange", () => {
+  if (window.appControls && typeof window.appControls.setBackground === "function") return;
+  try {
+    fetch("/api/winstate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hidden: document.hidden }),
+    }).catch(() => {});
+  } catch (e) {}
 });
 
 // 文本框：停手一会儿再存，别把打了一半的路径建成文件夹
@@ -2250,17 +2503,20 @@ $("#saveCfg").onclick = async () => {
   else toast(r.error || "保存失败", 3600);
 };
 
-$("#clearBtn").onclick = async () => {
-  const onlyError = taskFilter === "error";
-  try {
-    const r = await post("/api/clear", onlyError ? { only: "error" } : {});
-    if (!r.ok) { toast(r.error || "没能清理任务记录，稍后再试"); return; }
-    if (!r.count) { toast("没有可清理的记录"); return; }
-    toast(onlyError ? `已清空 ${r.count} 条失败记录` : `已清理 ${r.count} 条记录`);
-    // 失败清空了就别把人留在空的「失败」页上
-    if (onlyError) setFilter("all");
-    await poll();
-  } catch (e) { toast("连不上下载器，稍后再试"); }
+$("#clearBtn").onclick = () => {
+  const btn = $("#clearBtn");
+  armedClick(btn, "再点一次确认", async () => {
+    const onlyError = taskFilter === "error";
+    try {
+      const r = await post("/api/clear", onlyError ? { only: "error" } : {});
+      if (!r.ok) { toast(r.error || "没能清理任务记录，稍后再试"); return; }
+      if (!r.count) { toast("没有可清理的记录"); return; }
+      toast(onlyError ? `已清空 ${r.count} 条失败记录` : `已清空 ${r.count} 条已结束记录`);
+      // 失败清空了就别把人留在空的「失败」页上
+      if (onlyError) setFilter("all");
+      await poll();
+    } catch (e) { toast("连不上下载器，稍后再试"); }
+  }, () => { if (lastTasks.length) renderStats(lastTasks); });
 };
 
 $("#resumeAll").onclick = async () => {
@@ -2286,14 +2542,18 @@ $("#pauseAll").onclick = async () => {
   } catch (e) { toast("连不上下载器，稍后再试"); }
 };
 
-$("#cancelAll").onclick = async () => {
+$("#cancelAll").onclick = () => {
   // 任何筛选下都能按：按钮一直在，任务是不是在下跟当前看哪一档无关
-  try {
-    const r = await post("/api/cancel_all", {});
-    if (!r.ok) { toast(r.error || "没能取消下载，稍后再试"); return; }
-    toast(r.count ? `已取消 ${r.count} 条` : "没有可取消的任务");
-    await poll();
-  } catch (e) { toast("连不上下载器，稍后再试"); }
+  const btn = $("#cancelAll");
+  armedClick(btn, "再点一次确认", async () => {
+    btn.textContent = "取消进行中";
+    try {
+      const r = await post("/api/cancel_all", {});
+      if (!r.ok) { toast(r.error || "没能取消下载，稍后再试"); return; }
+      toast(r.count ? `已取消 ${r.count} 条` : "没有可取消的任务");
+      await poll();
+    } catch (e) { toast("连不上下载器，稍后再试"); }
+  }, () => { btn.textContent = "取消进行中"; });
 };
 
 const touchOnly = window.matchMedia("(hover: none)").matches;
@@ -2742,7 +3002,7 @@ function syncModeUI() {
   renderSites();
   const q = $("#mQuery");
   if (q) {
-    q.placeholder = mMode === "all" ? "想找什么：歌名、音效、视频素材、书名…"
+    q.placeholder = mMode === "all" ? "想找什么：歌名、电影、音效、视频素材、书名…"
       : mMode === "sfx" ? "音效名：雨声 / rain / whoosh"
       : mMode === "video" ? "视频关键词：电影解说、运镜、猫咪…"
       : mMode === "movie" ? "片名：哪吒、流浪地球、三体…"
@@ -3477,7 +3737,7 @@ function syncMusicRows(tasks) {
     let text = "", kind = "";
     if (t) {
       if (t.status === "done") {
-        text = "已下好"; kind = "ok";
+        text = "已完成"; kind = "ok";
       } else if (t.status === "error") {
         text = t.err_title || "下载失败"; kind = "err";
       } else if (t.status === "canceled") {
@@ -4718,8 +4978,13 @@ function histRow(x, i) {
     '<span class="hlocate-label">定位</span></button>';
 }
 
+let histTotal = 0;
+
 function renderHistory(q) {
   const box = $("#histList");
+  const foot = $("#histFoot");
+  // 历史一条都没有时，导出 / 清空都没意义：空态只留搜索框和一句空话
+  if (foot) foot.hidden = histTotal === 0;
   if (!histItems.length) {
     box.innerHTML = `<div class="mempty">${q ? "没有匹配的下载记录" : "还没有下载记录"}</div>`;
     return;
@@ -4746,6 +5011,9 @@ async function loadHistory(q) {
     const data = await r.json();
     if (id !== historyRequest) return;
     histItems = data.items || [];
+    if (!q) histTotal = histItems.length;
+    const clr = $("#clearHist");
+    if (clr && clr.dataset.armed !== "1") clr.textContent = "清空下载历史…";
     renderHistory(q);
   } catch (e) {
     if (id === historyRequest) $("#histList").innerHTML = '<div class="mempty">读不到历史，稍后再试</div>';
@@ -4754,6 +5022,11 @@ async function loadHistory(q) {
 
 function openHist() {
   showDrawer("#histDrawer", "#closeHist");
+  // 先拿一次不带关键词的总数，用来决定底部「导出 / 清空」摆不摆
+  fetch("/api/history?q=").then((x) => x.json()).then((d) => {
+    histTotal = (d.items || []).length;
+    renderHistory($("#histQ").value.trim());
+  }).catch(() => {});
   loadHistory($("#histQ").value.trim());
 }
 
@@ -4771,23 +5044,32 @@ if ($("#histQ")) {
 if ($("#exportCsv")) {
   $("#exportCsv").onclick = async () => {
     const r = await fetch("/api/export").then((x) => x.json());
-    if (r.ok) toast("已导出 " + r.count + " 条到下载目录", 3200);
+    if (r.ok) toast("已导出 " + r.count + " 条到下载位置", 3200);
     else toast(r.error || "导出失败");
   };
 }
 
 if ($("#clearHist")) {
-  $("#clearHist").onclick = async () => {
-    if (!window.confirm("清空所有下载记录？已经下好的文件不会被删。")) return;
-    await post("/api/history_clear", {});
-    loadHistory("");
+  $("#clearHist").onclick = () => {
+    const btn = $("#clearHist");
+    armedClick(btn, "再点一次确认清空", async () => {
+      btn.textContent = "清空下载历史…";
+      await post("/api/history_clear", {});
+      histTotal = 0;
+      loadHistory($("#histQ").value.trim());
+      toast("已清空下载历史，已下好的文件都还在");
+    }, () => { btn.textContent = "清空下载历史…"; });
   };
 }
 
 /* ================= 合集 / 主页：搜创作者、列作品、勾选批量下载 ================= */
-let cMode = "";            // "creators" | "videos" | ""
+let cMode = "";            // "creators" | "collections" | "videos" | ""
+let cKind = "works";       // works | likes | collections | music
 let cItems = [];
 let cCreators = [];
+let cCollections = [];
+let cCollection = null;    // 正在看的某个合集（里面是作品列表）
+let cHomeQuery = "";       // 这个号的主页地址：切换「作品 / 喜欢 / 合集 / 音乐」时回到它
 let cSel = new Set();
 let cCreator = null;
 let cCursor = "";
@@ -4799,6 +5081,69 @@ let cQueryText = "";
 let cSeq = 0;              // 请求序号：点得快时只认最后一次，别让迟到的结果盖回去
 let cLoading = false;
 
+/* 各家能看哪些内容：抖音有原声，B站只有合集没有原声；别的平台只有作品 */
+const CREATOR_KINDS = {
+  douyin: [["works", "作品"], ["likes", "喜欢"], ["collections", "合集"], ["music", "音乐"]],
+  bilibili: [["works", "作品"], ["likes", "喜欢"], ["collections", "合集"]],
+};
+
+function creatorKinds() {
+  const p = (cCreator && cCreator.platform) || "";
+  return CREATOR_KINDS[p] || [];
+}
+
+function cTypesHTML() {
+  const kinds = creatorKinds();
+  if (!kinds.length) return "";
+  let h = '<div class="ctypes" id="cTypes">';
+  kinds.forEach(([k, label]) => {
+    h += '<button type="button" class="ctype' + (cKind === k ? " on" : "") +
+      '" data-k="' + k + '">' + label + '</button>';
+  });
+  h += '</div>';
+  if (cMode === "videos" && cKind === "collections" && cCollection) {
+    h += '<button type="button" class="cback" id="cColBack">← 返回合集列表</button>';
+  }
+  return h;
+}
+
+function cColHTML(col, i) {
+  const sub = [col.count ? col.count + " 条作品" : "", col.desc || ""].filter(Boolean).join(" · ");
+  return '<div class="ccard ccol" data-i="' + i + '" title="打开这个合集，查看并下载里面的作品">' +
+    (col.cover
+      ? '<img class="ccov" src="' + esc(creatorImg(col.cover)) + '" alt="" loading="lazy">'
+      : '<span class="ccov"></span>') +
+    '<div class="cinfo"><div class="cname">' + esc(col.name || "合集") + '</div>' +
+    '<div class="csub">' + esc(sub || "合集") + '</div></div>' +
+    '<button type="button" class="cgo">查看作品</button>' +
+    '</div>';
+}
+
+function bindCreatorChrome() {
+  document.querySelectorAll("#cTypes .ctype").forEach((b) => {
+    b.onclick = () => {
+      if (cLoading) return;
+      const k = b.dataset.k || "works";
+      if (k === cKind && !cCollection) return;
+      creatorSwitchKind(k);
+    };
+  });
+  const back = $("#cColBack");
+  if (back) back.onclick = () => { if (!cLoading) creatorSwitchKind("collections"); };
+  const da = $("#cDlAll");
+  if (da) da.onclick = () => creatorDownloadAll(da);
+}
+
+function creatorSwitchKind(k) {
+  const home = cHomeQuery || (cCreator && cCreator.url) || (/^https?:\/\//i.test(cQueryText) ? cQueryText : "");
+  if (!home) return;
+  cKind = k || "works";
+  cCollection = null;
+  const q = $("#cQuery");
+  if (q && /^https?:\/\//i.test(home)) q.value = home;
+  creatorResolve(home, "", false, true, (cCreator && cCreator.name) || "", cKind);
+}
+
 function fmtFans(n) {
   n = +n || 0;
   if (n >= 10000) return (n / 10000).toFixed(n >= 100000 ? 0 : 1) + " 万";
@@ -4809,19 +5154,38 @@ function creatorImg(u) {
   return u ? imgUrl(u) : "";
 }
 
-function cHeadHTML() {
+function cHeadHTML(showDl) {
   const c = cCreator || {};
+  const isCols = cMode === "collections";
   const sub = [c.platform_name || "B站",
-               c.fans ? fmtFans(c.fans) + " 粉丝" : "",
-               cTotal ? "共 " + cTotal + " 条" : ""].filter(Boolean).join(" · ");
+               c.fans ? fmtFans(c.fans) + " 粉丝" : ""];
+  if (isCols) {
+    const n = cTotal || cCollections.length;
+    if (n) sub.push("共 " + n + " 个合集");
+  } else if (cKind === "collections" && cCollection) {
+    sub.push((cCollection.name || "合集") + " · 合集");
+  } else if (cKind === "likes") {
+    sub.push("公开的喜欢");
+  } else if (cKind === "music") {
+    sub.push("用过的原声");
+  } else if (cTotal) {
+    sub.push("共 " + cTotal + " 条");
+  }
+  const dlLabel = cKind === "likes" ? "下载全部喜欢"
+    : cKind === "music" ? "下载全部原声" : "下载全部作品";
+  const dlTitle = cKind === "likes" ? "自动展开剩余页面，并把 TA 公开的喜欢全部加入下载"
+    : cKind === "music" ? "自动展开剩余页面，并把用过的原声全部加入下载"
+    : "自动展开剩余页面，并把 TA 的全部作品加入下载";
   return '<div class="chead">' +
     (c.avatar
       ? '<img class="cav" src="' + esc(creatorImg(c.avatar)) + '" alt="">'
       : '<span class="cav"></span>') +
     '<div class="cinfo"><div class="cname">' + esc(c.name || "作品列表") + '</div>' +
-    '<div class="csub">' + esc(sub) + '</div></div>' +
+    '<div class="csub">' + esc(sub.filter(Boolean).join(" · ")) + '</div></div>' +
     '<div class="cacts">' +
-    '<button type="button" class="call" id="cDlAll" title="自动展开剩余页面，并把 TA 的全部作品加入下载">下载全部作品</button>' +
+    (showDl && cMode === "videos"
+      ? '<button type="button" class="call" id="cDlAll" title="' + esc(dlTitle) + '">' + dlLabel + '</button>'
+      : '') +
     (c.url ? '<a class="copen" href="' + esc(c.url) + '" target="_blank" rel="noopener">' + esc(c.link_label || "主页 ↗") + '</a>' : '') +
     '</div></div>';
 }
@@ -4881,8 +5245,16 @@ function renderCreator() {
   const bar = $("#cBar");
   const chips = $("#cChips");
   if (!box) return;
-  if (chips) chips.hidden = cMode !== "videos" || !!(cCreator && cCreator.platform_name === "红果短剧");
-
+  if (chips) {
+    chips.hidden = cMode !== "videos" || cKind !== "works" || !!cCollection
+      || !!(cCreator && cCreator.platform_name === "红果短剧");
+  }
+  const typesHost = $("#cTypesHost");
+  const typesHtml = (cMode === "collections" || cMode === "videos") && cCreator ? cTypesHTML() : "";
+  if (typesHost) {
+    typesHost.innerHTML = typesHtml;
+    typesHost.hidden = !typesHtml;
+  }
   if (cMode === "creators") {
     if (bar) bar.hidden = true;
     box.innerHTML = cCreators.map(cCreatorRowHTML).join("");
@@ -4896,18 +5268,69 @@ function renderCreator() {
         const kw = $("#cKw");
         if (kw) kw.value = "";
         cCreator = c;
+        cKind = "works";
+        cCollection = null;
+        cCollections = [];
+        cHomeQuery = c.url;
         creatorResolve(c.url, "", false, false, c.name);
       };
     });
     return;
   }
 
-  if (bar) bar.hidden = !cItems.length;
+  if (cMode === "collections") {
+    if (bar) bar.hidden = true;
+    let html = cHeadHTML(false);
+    if (cCollections.length) {
+      html += cCollections.map(cColHTML).join("");
+      if (cHasMore) {
+        html += '<div class="cmore-row">' +
+          '<button type="button" class="cmore" id="cMoreCol"' + (cLoading ? " disabled" : "") + '>' +
+          (cLoading ? "正在展开…" : "展开更多合集") + '</button></div>';
+      }
+    } else {
+      html += '<div class="mempty">' + esc((cCreator && cCreator.name ? "TA 还没有创建合集" : "没有找到合集")) + '</div>';
+    }
+    box.innerHTML = html;
+    bindCreatorChrome();
+    box.querySelectorAll(".ccol").forEach((el) => {
+      el.onclick = () => {
+        const col = cCollections[+el.dataset.i];
+        if (!col) return;
+        cCollection = col;
+        cKind = "collections";
+        cQueryText = col.url;
+        const q = $("#cQuery");
+        if (q) q.value = col.url;
+        creatorResolve(col.url, "", false, false, (cCreator && cCreator.name) || "", "collections");
+      };
+    });
+    const mc = $("#cMoreCol");
+    if (mc) mc.onclick = () => {
+      if (cLoading) return;
+      creatorResolve(cHomeQuery, cCursor, true, false, (cCreator && cCreator.name) || "", "collections");
+    };
+    return;
+  }
+
   if (!cItems.length) {
-    box.innerHTML = '<div class="mempty">搜创作者名字（B站 / 抖音 / YouTube），或贴 B站 / 抖音 / 小红书 / YouTube / 红果短剧 的主页链接（整段分享文案也行）</div>';
+    if (cCreator) {
+      if (bar) bar.hidden = true;
+      const why = cKind === "likes" ? "对方没公开「喜欢」列表，或者列表是空的"
+        : cKind === "music" ? "这条主页的作品里没找到可下载的原声"
+        : "这个主页没有可下载的作品";
+      box.innerHTML = cHeadHTML(false) +
+        '<div class="mempty">' + esc(why) + '</div>';
+      bindCreatorChrome();
+      syncCreatorSel();
+      return;
+    }
+    // 还没搜过：占位符已经说了怎么用，下面不再重复一句灰字
+    box.innerHTML = cQueryText ? '<div class="mempty">没找到，换个名字，或直接粘贴主页 / 合集链接</div>' : "";
     syncCreatorSel();
     return;
   }
+  if (bar) bar.hidden = !cItems.length;
   const more = cHasMore
     ? '<div class="cmore-row">' +
       '<button type="button" class="cmore" id="cMore"' + (cLoading ? " disabled" : "") + '>' +
@@ -4918,7 +5341,7 @@ function renderCreator() {
       (cTotal ? "全部展开（共 " + cTotal + " 条）" : "全部展开") +
       '</button></div>'
     : "";
-  box.innerHTML = cHeadHTML() + cItems.map(cVideoRowHTML).join("") + more;
+  box.innerHTML = cHeadHTML(true) + cItems.map(cVideoRowHTML).join("") + more;
   box.querySelectorAll(".mpick").forEach((cb) => {
     cb.onchange = () => {
       const i = +cb.dataset.i;
@@ -4931,8 +5354,7 @@ function renderCreator() {
   if (mb) mb.onclick = () => creatorResolve(cQueryText, cCursor, true, false);
   const ma = $("#cMoreAll");
   if (ma) ma.onclick = () => creatorExpandAll(ma);
-  const da = $("#cDlAll");
-  if (da) da.onclick = () => creatorDownloadAll(da);
+  bindCreatorChrome();
   syncCreatorSel();
 }
 
@@ -4944,7 +5366,8 @@ async function creatorExpandRemaining(onTick) {
     // 页大小必须和首次展开一致，否则 B站 按页码翻会漏掉中间的作品
     const r = await post("/api/creator/resolve", {
       q: cQueryText, cursor: cCursor, limit: 30, order: cOrder,
-      keyword: cKeyword, refresh: false,
+      keyword: cKeyword, refresh: false, kind: cKind,
+      name_hint: (cCreator && cCreator.name) || "",
     });
     if (!r.ok) return { ok: false, error: r.error || "展开中断" };
     const known = new Set(cItems.map((x) => x.url));
@@ -5032,9 +5455,10 @@ async function creatorDownloadAll(btn) {
   }
 }
 
-async function creatorResolve(q, cursor, append, refresh, nameHint) {
+async function creatorResolve(q, cursor, append, refresh, nameHint, kind) {
   q = (q || "").trim();
   if (!q) { toast("输入创作者名字或主页链接"); return; }
+  const askKind = kind || cKind || "works";
   const seq = ++cSeq;
   cLoading = true;
   const hint = $("#cHint");
@@ -5045,6 +5469,7 @@ async function creatorResolve(q, cursor, append, refresh, nameHint) {
     r = await post("/api/creator/resolve", {
       q, cursor: cursor || "", limit: 30, order: cOrder,
       keyword: cKeyword, refresh: !!refresh, name_hint: nameHint || "",
+      kind: askKind,
     });
   } catch (e) {
     if (seq !== cSeq) return;
@@ -5059,7 +5484,14 @@ async function creatorResolve(q, cursor, append, refresh, nameHint) {
   try { localStorage.setItem("cLastQuery", q); } catch (e) {}
   if (!r.ok) {
     if (!append) {
-      cMode = ""; cItems = []; cCreators = []; cSel.clear(); cCreator = null;
+      // 只是切换这个号的「喜欢 / 合集 / 音乐」失败：保留头像和标签，别把整个主页清空
+      const sameCreator = cCreator && cHomeQuery && q === cHomeQuery;
+      if (sameCreator) {
+        cMode = "videos"; cKind = askKind; cItems = []; cSel.clear(); cCollection = null;
+      } else {
+        cMode = ""; cItems = []; cCreators = []; cSel.clear(); cCreator = null;
+        cCollections = []; cCollection = null; cHomeQuery = "";
+      }
     }
     if (hint) hint.textContent = r.error || "没列出来";
     // 「要登录 / Cookie 失效」这类：顺手弹一条带「去登录」按钮的提示，别只留一行灰字
@@ -5071,13 +5503,35 @@ async function creatorResolve(q, cursor, append, refresh, nameHint) {
     cMode = "creators";
     cCreators = r.creators || [];
     cItems = []; cSel.clear(); cCreator = null;
+    cCollections = []; cCollection = null; cHomeQuery = ""; cKind = "works";
     if (hint) hint.textContent = [r.hint,
       r.total ? "搜到 " + r.total + " 个相关账号" : ""].filter(Boolean).join(" · ");
     renderCreator();
     return;
   }
+  if (r.mode === "collections") {
+    cMode = "collections";
+    cKind = "collections";
+    cCollection = null;
+    cItems = []; cSel.clear();
+    cCreator = r.creator || cCreator;
+    if (cCreator && cCreator.url) cHomeQuery = cCreator.url;
+    cCollections = append ? cCollections.concat(r.collections || []) : (r.collections || []);
+    cCursor = r.next || "";
+    cHasMore = !!r.has_more;
+    cTotal = r.total || cCollections.length;
+    if (hint) hint.textContent = r.hint || (cHasMore
+      ? "点开一个合集查看里面的作品；也可以继续展开更多合集"
+      : "点开一个合集查看里面的作品，可整集勾选或一键下载");
+    renderCreator();
+    return;
+  }
   cMode = "videos";
+  cKind = r.kind || askKind || "works";
   cCreator = r.creator || cCreator;
+  if (cCreator && cCreator.url) cHomeQuery = cCreator.url;
+  if (r.collection) cCollection = r.collection;
+  else if (cKind !== "collections") cCollection = null;
   cCursor = r.next || "";
   cHasMore = !!r.has_more;
   cTotal = r.total || 0;
@@ -5133,6 +5587,11 @@ function openCreatorHome(url) {
   cKeyword = "";
   const kw = $("#cKw");
   if (kw) kw.value = "";
+  cKind = "works";
+  cCollection = null;
+  cCollections = [];
+  cHomeQuery = "";
+  cCreator = null;
   creatorResolve(url, "", false, false);
 }
 
@@ -5143,7 +5602,15 @@ function initCreator() {
   if (!q || !go) return;
   const run = (refresh) => {
     cKeyword = kw ? kw.value.trim() : "";
-    creatorResolve(q.value, "", false, refresh);
+    const qv = q.value.trim();
+    if (qv !== cQueryText && qv !== cHomeQuery) {
+      cKind = "works";
+      cCollection = null;
+      cCollections = [];
+      cHomeQuery = "";
+      cCreator = null;
+    }
+    creatorResolve(qv, "", false, refresh);
   };
   go.onclick = () => run(false);
   q.addEventListener("keydown", (e) => {
@@ -5160,6 +5627,13 @@ function initCreator() {
     e.preventDefault();
     q.value = text.trim() === us[0] ? text.trim() : us[0];
     cKeyword = kw ? kw.value.trim() : "";
+    if (q.value.trim() !== cHomeQuery && q.value.trim() !== cQueryText) {
+      cKind = "works";
+      cCollection = null;
+      cCollections = [];
+      cHomeQuery = "";
+      cCreator = null;
+    }
     creatorResolve(q.value, "", false, false);
   });
   if (kw) {
@@ -5224,6 +5698,7 @@ applyTab(tabMode, true);
 initPreview();
 initRecognize();
 initCreator();
+applyExtBanner();           // 有上次缓存就首帧摆好横幅，稍后轮询再校正，不把页面顶下去
 loadLogins(true);          // 首屏就要知道自己有没有装小助手（首页横幅 / 设置红点）
 if (tabMode === "creator" && $("#cQuery").value.trim()) {
   creatorResolve($("#cQuery").value, "", false, false);

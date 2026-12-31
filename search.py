@@ -126,13 +126,16 @@ def search_bili(kw, limit=10):
 def search_youtube(kw, limit=10, proxy=None):
     """YouTube 搜索（yt-dlp 自带 ytsearch）。网络要能到 Google。"""
     import yt_dlp
+    import core
+    # 境外站才走梯子；resolve_proxy 返回 ""（TUN 直连 / 没代理）时显式直连，
+    # 免得 yt-dlp 默认又去读环境变量里的代理
+    proxy = core.resolve_proxy("youtube", proxy)
     # 这几个参数很重要：代理隧道挂掉时 yt-dlp 会一路重试，
     # 实测能磨到 80 秒才报错。限死重试次数和超时，别把搜索拖成卡死。
     opts = {"quiet": True, "no_warnings": True, "skip_download": True,
             "extract_flat": True, "noplaylist": True,
-            "socket_timeout": 8, "retries": 0, "extractor_retries": 0}
-    if proxy:
-        opts["proxy"] = proxy
+            "socket_timeout": 8, "retries": 0, "extractor_retries": 0,
+            "proxy": proxy or ""}
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info("ytsearch%d:%s" % (max(1, limit), kw), download=False)
     out = []

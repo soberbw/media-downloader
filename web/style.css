@@ -697,19 +697,18 @@ body.tab-creator .tasks-block { height: 148px; }
 .link-btn:hover { color: var(--text); }
 .link-btn[hidden] { display: none; }
 
-/* 高度写死：换页、切控件都只在这张卡片里面动，外面不会跟着跳.
-   默认窗口（1220×880）下这一档正好装下全部常用项 + 支持网站那行，
-   不用滚动；窗口拉小时才让面板内部滚，滚动条平时是隐形的。 */
-.set-card  { max-width: 700px; height: min(668px, calc(100vh - 48px)); }
+/* 高度跟着内容走：常用页全部内容自动撑开，一屏显示全、不用往下滑；
+   只有窗口矮到装不下时才在卡片内部滚（滚动条平时仍隐形）。
+   min-height 给短页（高级选项）垫一个底，换页时不至于突然缩没一截。 */
+.set-card  { max-width: 700px; min-height: min(748px, calc(100vh - 44px)); }
 .acct-card { max-width: 640px; position: relative; }
 .hist-card { max-width: 640px; }
 
-/* 窗口矮、或者窄到卡片撑不满 700 时，先收起「支持网站」这块参考信息
-   （它占两行，又是最不常用的）。收起后卡片也跟着矮一截，不留大片空白；
-   比起让面板变成能滚的，宁可少显示这一块 —— 半行字被切在按钮条上更难看 */
-@media (max-height: 720px), (max-width: 760px) {
+/* 窗口矮到 800 以下、或窄到卡片撑不满 700 时，先收起「支持网站」这块参考信息
+   （它占两行，又是最不常用的）。收起后常用页在常见小窗里照样一屏显示全，
+   不用滚；窗口够高时支持网站正常露出来，不再被底部按钮条切掉半行 */
+@media (max-height: 800px), (max-width: 760px) {
   #supBox { display: none; }
-  .set-card { height: min(610px, calc(100vh - 48px)); }
 }
 
 /* 账号弹窗没有底部按钮条，列表滚到边时也淡一下 */
@@ -755,14 +754,21 @@ body.tab-creator .tasks-block { height: 148px; }
 /* ---------- 设置里的每一行：左边名字，右边控件 ---------- */
 .mcard .set-body { padding: 12px 26px 10px; }
 
-/* 窗口低到接近下限（600）时行距再收紧一点，让「版本」那行也能露出来。
-   放在上面这条 padding 之后：同权重，靠顺序覆盖 */
-@media (max-height: 640px) {
-  .mcard .set-body { padding-bottom: 4px; }
-  .set-body .row { padding: 5px 0; }
-  .set-body .upd-box .row { padding: 5px 0; }
-  .set-body .acct-entry { margin-bottom: 10px; padding: 2px 0 10px; }
-  .set-body .upd-box { margin-top: 4px; }
+/* 窗口矮到 800 以下时行距收紧、底部按钮条收窄，700~800 的窗口也能一屏显示全。
+   选择器带上 .set-card 提高权重，避免被后面才出现的基础规则（.acct-entry、
+   .drawer-foot 在样式表更靠后）按顺序覆盖掉 */
+@media (max-height: 800px) {
+  .set-card .set-body { padding-bottom: 4px; }
+  .set-card .set-body .row { padding: 5px 0; }
+  .set-card .set-body .upd-box { margin-top: 4px; }
+  .set-card .set-body .upd-box .row { padding: 5px 0; }
+  .set-card .set-body .acct-entry { margin-bottom: 10px; padding: 2px 0 10px; }
+  .drawer-foot.set-foot { padding: 8px 26px 10px; }
+}
+
+/* 窗口压到 740 以下：两条说明小字先收起，再小（接近 600 下限）也仍在一屏里 */
+@media (max-height: 740px) {
+  .set-card .set-body .set-note { display: none; }
 }
 
 .rows { margin-top: 2px; }
@@ -794,6 +800,11 @@ body.tab-creator .tasks-block { height: 148px; }
 }
 
 .row-c.path-row { flex-direction: row; }
+
+/* 文件名下拉和「按作者分文件夹」并排一行，不多占一行高度 */
+.row-c.name-row { flex-direction: row; align-items: center; gap: 8px; }
+.row-c.name-row select { flex: 1 1 0; width: auto; min-width: 0; }
+.row-c.name-row .chip { flex: 0 0 auto; white-space: nowrap; }
 
 .row-c input,
 .row-c select {
@@ -897,6 +908,10 @@ body.tab-creator .tasks-block { height: 148px; }
 }
 
 .chip input:checked ~ span { color: var(--text); }
+
+/* 常驻后台开关：放在高级页「退出」这块，按钮样式跟着 chip 走 */
+.chip[hidden] { display: none; }
+.row-c .bg-chip { align-self: flex-start; }
 
 /* 版本这一块单独一条线，和上面的常用项分开 */
 .upd-box {
@@ -1368,24 +1383,45 @@ body.playing .toast { bottom: 84px; }
 .ext-card .primary:disabled { opacity: .5; cursor: default; }
 .ext-card.missing { opacity: .6; }
 
-/* 「怎么装」直接摊在卡片里，不用点开：装扩展本来就三步，折叠反而多一步 */
+/* 「怎么装」默认收起，但必须一眼看出来是能点的按钮：
+   整条描边 + 浅底，右边一个「看步骤 ⌄」胶囊，别做成灰色小字 */
 .ext-guide {
-  margin-top: 12px; padding-top: 11px;
-  border-top: 1px solid var(--line-soft);
+  margin-top: 12px;
 }
 .ext-guide[hidden] { display: none; }
 .eg-h {
-  display: flex; align-items: center; gap: 8px;
-  width: 100%; padding: 0; margin-bottom: 0;
-  background: none; border: none; cursor: pointer;
-  font-size: 11px; letter-spacing: .04em; color: #a8a29e;
-  font-family: inherit;
+  display: flex; align-items: center; gap: 7px;
+  width: 100%; padding: 7px 8px 7px 11px;
+  background: #fbfaf9; border: 1px solid var(--line);
+  border-radius: 9px; cursor: pointer;
+  font-family: inherit; text-align: left;
+  transition: background .14s ease, border-color .14s ease;
 }
-.eg-h::after { content: ""; flex: 1 1 auto; height: 1px; background: var(--line-soft); }
+.eg-h:hover { background: #f5f4f2; border-color: #d6d3d1; }
+.eg-h:focus-visible { outline: 2px solid #1c1917; outline-offset: 1px; }
+.eg-t {
+  flex-shrink: 0; font-size: 12px; font-weight: 600; color: #1c1917;
+}
+.eg-s {
+  flex: 1 1 auto; min-width: 0;
+  font-size: 11px; color: #78716c;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.eg-go {
+  flex-shrink: 0; display: inline-flex; align-items: center; gap: 3px;
+  padding: 2px 6px 2px 9px;
+  border: 1px solid var(--line); border-radius: 20px;
+  background: #fff; color: #1c1917;
+  font-size: 11px; font-weight: 500; line-height: 1.4;
+}
+.eg-h:hover .eg-go { border-color: #c7c2bd; }
 .eg-arrow {
-  flex-shrink: 0; transition: transform .2s ease; color: #c6c2bd;
+  flex-shrink: 0; transition: transform .2s ease; color: #57534e;
 }
+.eg-m-close { display: none; }
 .eg-h[aria-expanded="true"] .eg-arrow { transform: rotate(180deg); }
+.eg-h[aria-expanded="true"] .eg-m-open { display: none; }
+.eg-h[aria-expanded="true"] .eg-m-close { display: inline; }
 .eg-body { margin-top: 10px; }
 .eg-body[hidden] { display: none; }
 .gsteps { display: flex; flex-direction: column; gap: 16px; }
@@ -3022,6 +3058,68 @@ body.playing #tasks { padding-bottom: 54px; }
 .cchips input::placeholder { color: var(--hint); }
 .cchips input:focus { outline: none; border-color: #cfcac4; }
 
+/* 这个号能看什么：作品 / 喜欢 / 合集 / 音乐，一排标签切换 */
+.ctypes-host[hidden] { display: none; }
+.ctypes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 8px;
+}
+.ctype {
+  height: 27px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
+}
+.ctype:hover { background: var(--line-soft); }
+.ctype.on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
+}
+.cback {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  margin: 0 0 6px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.cback:hover { background: var(--line-soft); }
+.ccard .ccov {
+  display: block;
+  width: 72px;
+  height: 42px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--line-soft);
+}
+.ccard span.ccov:empty::after {
+  content: "\25A6";
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: 15px;
+  color: #c9c4be;
+}
+
 #cInvert {
   background: transparent;
   border: 1px solid var(--line);
@@ -4214,3 +4312,182 @@ body:not(.shell-webview) { --titlebar: #e3e3e3; }
   .egs-pic { border-color: rgba(255, 255, 255, .13); box-shadow: 0 12px 26px -10px rgba(0, 0, 0, .6); }
   .egs-ok { color: #86efac; }
 }
+
+/* ================= 界面精简：顶栏 / 菜单 / 标签 ================= */
+/* 投喂放最右、视觉降一档（许可要求保留，不隐藏） */
+.head-actions .tip-btn {
+  background: transparent;
+  border-color: transparent;
+  color: var(--hint);
+  font-size: 11.5px;
+  padding: 0 8px;
+}
+.head-actions .tip-btn:hover {
+  color: var(--text-2);
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+/* 更多操作：任务区头部和任务卡共用的一套小浮层菜单 */
+.more-wrap { position: relative; display: inline-flex; }
+.more-btn {
+  border: none;
+  background: none;
+  color: var(--text-2);
+  font-family: inherit;
+  cursor: pointer;
+  border-radius: 6px;
+  line-height: 1;
+  padding: 2px 6px;
+  font-size: 15px;
+}
+.more-btn:hover { background: var(--chip-bg); color: var(--text); }
+.more-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 5px);
+  z-index: 30;
+  min-width: 124px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 28px -12px rgba(28, 25, 23, .28), 0 2px 6px rgba(28, 25, 23, .06);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.more-pop[hidden] { display: none; }
+.more-pop button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: none;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.more-pop button:hover:not(:disabled) { background: var(--chip-bg); color: var(--text); }
+.more-pop button:disabled { color: #cfcbc3; cursor: default; }
+.more-pop button[hidden] { display: none; }
+
+/* 任务卡：更多菜单里的动作 */
+.acts .more-pop { top: calc(100% + 2px); }
+.acts .more-pop button {
+  text-align: left;
+  padding: 6px 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+.acts .more-btn { font-size: 15px; padding: 2px 5px; color: var(--hint); }
+.acts .more-btn:hover { color: var(--text); }
+
+/* 账号面板：登录后一个总数，不再拿 18 个分母吓人 */
+.at-txt { display: flex; flex-direction: column; gap: 1px; }
+.at-txt small { font-size: 10.5px; color: var(--hint); line-height: 1.3; white-space: nowrap; }
+.login-row .need {
+  flex-shrink: 0;
+  font-style: normal;
+  font-size: 10px;
+  line-height: 1.5;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #fbf3e4;
+  color: #a1721f;
+  border: 1px solid #f0e2c8;
+}
+@media (prefers-color-scheme: dark) {
+  .login-row .need { background: #3a3325; color: #e0b877; border-color: #4a412e; }
+}
+
+/* 设置：支持网站收成一句，点开再看全部 */
+.sup-sum {
+  border: none;
+  background: none;
+  padding: 2px 0;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: var(--text-2);
+  cursor: pointer;
+  text-align: left;
+  line-height: 1.6;
+}
+.sup-sum:hover { color: var(--text); }
+.sup-sum b { font-weight: 500; color: var(--text); }
+.sup-sum .arw { color: var(--hint); margin-left: 4px; }
+.sup-list { margin-top: 4px; }
+.sup-list[hidden] { display: none; }
+
+/* 设置：小链接（自定义 / 恢复默认） */
+.mini-link {
+  flex: 0 0 auto;
+  border: none;
+  background: none;
+  padding: 2px 2px;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: var(--hint);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mini-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.tpl-row { display: flex; align-items: center; gap: 8px; }
+.tpl-row input { flex: 1 1 auto; min-width: 0; }
+.tpl-row .mini-link { padding: 4px 2px; }
+
+.row-l.wide { flex-basis: 80px; }
+.path-row .pick-btn { flex: 0 0 auto; }
+
+/* 设置底部：改动自动保存提示 */
+.set-foot { gap: 14px; }
+.auto-saved { font-size: 11px; color: var(--hint); }
+
+/* 任务为空时的轻提示（只占一行，不堆卡片） */
+.idle-tip {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 11.5px;
+  color: var(--hint);
+  text-align: center;
+}
+.idle-tip[hidden] { display: none; }
+body.tab-music .idle-tip,
+body.tab-creator .idle-tip { display: none; }
+.idle-tip button {
+  border: none;
+  background: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: inherit;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.idle-tip button:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+
+.hfoot[hidden] { display: none; }
+
+/* 同步说明：默认一行摘要，点开看明细 */
+.sync-note { cursor: pointer; }
+.sync-note .more { color: var(--hint); margin-left: 4px; }
+.sync-note .detail { display: none; margin-top: 4px; color: var(--muted); }
+.sync-note.open .detail { display: block; }
+.sync-note.open .more { display: none; }
+.idle-tip button {
+  max-width: min(100%, 460px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-row { display: flex; gap: 8px; }
+.file-row input { flex: 1 1 auto; min-width: 0; }
+.file-row .pick-btn { flex: 0 0 auto; }

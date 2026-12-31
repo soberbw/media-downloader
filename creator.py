@@ -49,6 +49,14 @@ def _https(u):
     return u
 
 
+def _bili_pic(u):
+    """B站合集封面有的给 archive.biliimg.com：换成 i0.hdslb.com 走图片代理和缩略图。"""
+    u = _https(u)
+    if "://archive.biliimg.com/" in u:
+        u = u.replace("://archive.biliimg.com/", "://i0.hdslb.com/", 1)
+    return u
+
+
 def _fans(n):
     try:
         n = int(n or 0)
@@ -99,7 +107,7 @@ def _cookie_file(pid, cfg):
 
 def _opener(pid, cfg):
     """复用带 Cookie 的 opener，避免每翻一页都重读 Cookie 文件。"""
-    proxy = ((cfg or {}).get("proxy") or "").strip()
+    proxy = core.resolve_proxy(pid, (cfg or {}).get("proxy"))
     ck = _cookie_file(pid, cfg)
     mt = os.path.getmtime(ck) if os.path.isfile(ck) else 0
     key = (pid, proxy, ck, mt, int(time.time() // 300))
@@ -112,6 +120,9 @@ def _opener(pid, cfg):
         handlers.append(urllib.request.ProxyHandler({
             "http": proxy, "https": proxy,
         }))
+    else:
+        # 国内平台显式直连：不补空代理的话 build_opener 会把系统 / 环境变量代理带进来
+        handlers.append(urllib.request.ProxyHandler({}))
     cj = None
     if ck and os.path.isfile(ck):
         try:
@@ -373,7 +384,7 @@ def _douyin_search_users(q, cfg, limit=10):
     if uifid:
         headers["uifid"] = uifid
     try:
-        proxy = str((cfg or {}).get("proxy") or "").strip()
+        proxy = core.resolve_proxy("douyin", (cfg or {}).get("proxy"))
         status, raw = _https_get_raw(url, headers, proxy, timeout=12)
         if status != 200:
             return []
@@ -719,14 +730,16 @@ def _bili_space_search(mid, name, cfg, page, limit, order, keyword, creator=None
         creator = _bili_creator(mid, cfg, name)
     if not collected:
         return None if not raw_any else {
-            "ok": True, "mode": "videos", "creator": creator,
+            "ok": True, "mode": "videos", "kind": "works", "creator": creator,
+        "types": _BILI_TYPES,
             "items": [], "total": 0, "has_more": False, "next": "",
             "order": order, "keyword": keyword,
             "hint": "B站主通道这会儿限流，搜索兜底也没找到这个号的作品；稍等几秒再点「查找」重试",
         }
     has_more = bool(num_pages and last_page < num_pages)
     return {
-        "ok": True, "mode": "videos", "creator": creator,
+        "ok": True, "mode": "videos", "kind": "works", "creator": creator,
+        "types": _BILI_TYPES,
         "items": collected, "total": 0, "has_more": has_more,
         "next": str(last_page + 1) if has_more else "",
         "order": order, "keyword": keyword,
@@ -783,7 +796,8 @@ def _bili_space_series(mid, cfg, page=1, limit=30, order="pubdate", keyword="",
     if order and order not in ("pubdate", "default"):
         hint = "B站主通道这会儿限流，已自动走备用通道获取（按最新发布排序，暂不支持切换排序）"
     return {
-        "ok": True, "mode": "videos", "creator": creator,
+        "ok": True, "mode": "videos", "kind": "works", "creator": creator,
+        "types": _BILI_TYPES,
         "items": items, "total": total, "has_more": has_more,
         "next": str(pn + 1) if has_more else "",
         "order": order, "keyword": keyword,
@@ -875,12 +889,181 @@ def _bili_space(mid, cfg, page=1, limit=30, order="pubdate", keyword="",
         })
     has_more = bool(items) and page * limit < total
     return {
-        "ok": True, "mode": "videos", "creator": creator,
+        "ok": True, "mode": "videos", "kind": "works", "creator": creator,
+        "types": _BILI_TYPES,
         "items": items, "total": total, "has_more": has_more,
         "next": str(page + 1) if has_more else "",
         "order": order, "keyword": keyword,
     }
 
+
+
+_BILI_TYPES = ["works", "likes", "collections"]
+
+
+def _bili_item_from(a, author_default=""):
+    """B站各个列表接口里的单条视频 → 前端作品条目（主页 / 点赞 / 合集通用）。"""
+    if not isinstance(a, dict):
+        return None
+    bvid = str(a.get("bvid") or "")
+    aid = a.get("aid") or a.get("param")
+    if bvid:
+        vid, url = bvid, "https://www.bilibili.com/video/" + bvid
+    elif aid:
+        vid, url = "av%s" % aid, "https://www.bilibili.com/video/av%s" % aid
+    else:
+        return None
+    author = a.get("author")
+    if isinstance(author, dict):
+        author = author.get("name") or author.get("uname")
+    if not author:
+        owner = a.get("owner")
+        if isinstance(owner, dict):
+            author = owner.get("name")
+    pic = _https(a.get("pic") or a.get("cover"))
+    stat = a.get("stat") or {}
+    try:
+        views = int(stat.get("view") or a.get("play") or 0)
+    except (TypeError, ValueError):
+        views = 0
+    return {
+        "id": "bilibili:" + vid.lower(),
+        "url": url,
+        "title": html.unescape(re.sub(r"<[^>]+>", "", str(a.get("title") or ""))),
+        "author": html.unescape(str(author or author_default or "")),
+        "cover": pic, "thumb": pic,
+        "duration": _dur(a.get("duration") or a.get("length")),
+        "date": _fmt_date(a.get("pubdate") or a.get("created") or a.get("ctime")),
+        "platform": "bilibili",
+        "views": views,
+    }
+
+
+def _bili_space_likes(mid, cfg, page=1, limit=30, name_hint=""):
+    """B站「TA 公开的点赞（喜欢）视频」。隐私设置没公开时给一句人话。"""
+    ps = max(5, min(50, int(limit or 30)))
+    pn = max(1, int(page or 1))
+    try:
+        data = _bili_api("/x/space/like/video",
+                         {"vmid": str(mid), "pn": pn, "ps": ps}, cfg,
+                         signed=False,
+                         referer="https://space.bilibili.com/%s/" % mid)
+    except RuntimeError as e:
+        if "隐私" in str(e) or "未公开" in str(e):
+            raise RuntimeError("对方没公开点赞（喜欢）列表，看不了；可以改看 TA 的「作品」或「合集」")
+        raise
+    raw = data.get("list") or data.get("items") or []
+    creator = _bili_creator(mid, cfg, name_hint)
+    items = [x for x in (_bili_item_from(v, creator.get("name") or "") for v in raw) if x]
+    try:
+        total = int(data.get("count") or data.get("total") or 0)
+    except (TypeError, ValueError):
+        total = 0
+    has_more = bool(items) and ((pn * ps < total) if total else len(items) >= ps)
+    hint = ""
+    if not items and pn == 1:
+        hint = "对方没公开点赞（喜欢）列表，或者列表是空的；可以改看 TA 的「作品」或「合集」"
+    return {
+        "ok": True, "mode": "videos", "kind": "likes", "creator": creator,
+        "items": items, "total": total, "has_more": has_more,
+        "next": str(pn + 1) if has_more else "",
+        "types": _BILI_TYPES, "hint": hint,
+    }
+
+
+def _bili_collections(mid, cfg, page=1, limit=20, name_hint=""):
+    """B站 UP 主创建的合集 / 列表（seasons_series_list）。"""
+    ps = max(5, min(20, int(limit or 20)))
+    pn = max(1, int(page or 1))
+    data = _bili_api("/x/polymer/web-space/seasons_series_list",
+                     {"mid": str(mid), "page_num": pn, "page_size": ps}, cfg,
+                     signed=False,
+                     referer="https://space.bilibili.com/%s/lists" % mid)
+    il = data.get("items_lists") or {}
+    pg = il.get("page") or {}
+    try:
+        total = int(pg.get("total") or 0)
+    except (TypeError, ValueError):
+        total = 0
+    cols = []
+    for kind, key, idkey in (("season", "seasons_list", "season_id"),
+                             ("series", "series_list", "series_id")):
+        for s in il.get(key) or []:
+            meta = s.get("meta") or {}
+            sid = meta.get(idkey) or meta.get("id")
+            if not sid:
+                continue
+            arcs = s.get("archives") or []
+            cover = _bili_pic(meta.get("cover") or (arcs[0].get("pic") if arcs else ""))
+            try:
+                cnt = int(meta.get("total") or len(arcs) or 0)
+            except (TypeError, ValueError):
+                cnt = len(arcs)
+            cols.append({
+                "id": "bili-%s:%s:%s" % (kind, mid, sid),
+                "platform": "bilibili", "platform_name": "B站",
+                "type": kind, "list_id": str(sid),
+                "name": str(meta.get("title") or meta.get("name") or "合集"),
+                "cover": cover, "count": cnt,
+                "desc": str(meta.get("description") or "")[:80],
+                "url": "https://space.bilibili.com/%s/lists/%s?type=%s" % (mid, sid, kind),
+            })
+    creator = _bili_creator(mid, cfg, name_hint)
+    has_more = bool(cols) and ((pn * ps < total) if total else len(cols) >= ps)
+    hint = "" if cols else "TA 还没有创建合集或列表"
+    return {
+        "ok": True, "mode": "collections", "kind": "collections",
+        "creator": creator, "collections": cols,
+        "total": total or len(cols), "has_more": has_more,
+        "next": str(pn + 1) if has_more else "",
+        "types": _BILI_TYPES, "hint": hint,
+    }
+
+
+def _bili_collection_items(mid, list_id, list_type, cfg, page=1, limit=30):
+    """B站某个合集 / 列表里的全部作品（按页取）。"""
+    ps = max(5, min(30, int(limit or 30)))
+    pn = max(1, int(page or 1))
+    if list_type == "series":
+        data = _bili_api("/x/series/archives",
+                         {"mid": str(mid), "series_id": str(list_id),
+                          "only_normal": "true", "sort": "desc",
+                          "pn": pn, "ps": ps}, cfg, signed=False,
+                         referer="https://space.bilibili.com/%s/lists/%s?type=series"
+                                 % (mid, list_id))
+    else:
+        list_type = "season"
+        data = _bili_api("/x/polymer/web-space/seasons_archives_list",
+                         {"mid": str(mid), "season_id": str(list_id),
+                          "sort_reverse": "false", "page_num": pn,
+                          "page_size": ps}, cfg, signed=False,
+                         referer="https://space.bilibili.com/%s/lists/%s?type=season"
+                                 % (mid, list_id))
+    arcs = data.get("archives") or []
+    pg = data.get("page") or {}
+    try:
+        total = int(pg.get("total") or 0)
+    except (TypeError, ValueError):
+        total = 0
+    creator = _bili_creator(mid, cfg)
+    items = [x for x in (_bili_item_from(a, creator.get("name") or "") for a in arcs) if x]
+    has_more = bool(items) and ((pn * ps < total) if total else len(items) >= ps)
+    meta = data.get("meta") or {}
+    name = str(meta.get("title") or meta.get("name") or "").strip()
+    return {
+        "ok": True, "mode": "videos", "kind": "collections", "creator": creator,
+        "items": items, "total": total, "has_more": has_more,
+        "next": str(pn + 1) if has_more else "",
+        "types": _BILI_TYPES,
+        "collection": {
+            "id": "bili-%s:%s:%s" % (list_type, mid, list_id),
+            "platform": "bilibili", "platform_name": "B站",
+            "type": list_type, "list_id": str(list_id),
+            "name": name or ("合集" if list_type == "season" else "列表"),
+            "url": "https://space.bilibili.com/%s/lists/%s?type=%s"
+                   % (mid, list_id, list_type),
+        },
+    }
 
 DOUYIN_HINT = ("抖音主页没列出来：可能是风控校验没过，等几秒再点「查找」重试；"
                "还不行就到「账号」面板刷新一下抖音 Cookie。"
@@ -895,9 +1078,13 @@ XHS_HINT = ("小红书主页接口需要登录签名：先在「账号」面板�
 # 参数保持最小集：实测多带 publish_video_strategy_type=2 会被静默截断成只回 10 条、
 # has_more 变 0（翻不了页）；精简后能正常拿到整页 18 条并继续翻页。
 _DY_API = "https://www.douyin.com/aweme/v1/web/aweme/post/"
+_DY_FAV_API = "https://www.douyin.com/aweme/v1/web/aweme/favorite/"
+_DY_MIX_LIST_API = "https://www.douyin.com/aweme/v1/web/mix/list/"
+_DY_MIX_AWEME_API = "https://www.douyin.com/aweme/v1/web/mix/aweme/"
 _DY_PARAMS = (
     ("device_platform", "webapp"), ("aid", "6383"), ("channel", "channel_pc_web"),
 )
+_DY_TYPES = ["works", "likes", "collections", "music"]
 _DY_RISK_HINT = ("抖音主页没列出来：登录态可能失效或被风控拦了。先到「设置 → 账号」"
                  "刷新一下抖音 Cookie，等几秒再点「查找」重试；"
                  "也可以把主页里批量复制的作品链接直接粘到「链接下载」页")
@@ -984,86 +1171,50 @@ def _https_get_raw(url, headers, proxy="", timeout=15):
             pass
 
 
-def _douyin_user(sec_uid, cfg, cursor="0", limit=18):
-    """列抖音主页作品。要登录态（Cookie 里带 sessionid / sid_tt）才能过风控。"""
-    pairs, raw_cookie, logged = _douyin_cookie(cfg)
-    if not logged:
-        raise RuntimeError(_DY_NEED_LOGIN)
-    try:
-        import douyin_sign
-        sig = douyin_sign.generate_abogus  # 纯 Python a_bogus，见 douyin_sign.py
-    except Exception:
-        raise RuntimeError(DOUYIN_HINT)
-    try:
-        count = max(10, min(20, int(limit or 18)))
-    except (TypeError, ValueError):
-        count = 18
-    uifid = pairs.get("UIFID") or pairs.get("UIFID_TEMP") or ""
-    fp = pairs.get("s_v_web_id") or ""
-    proxy = str((cfg or {}).get("proxy") or "").strip()
-    base = list(_DY_PARAMS) + [
-        ("sec_user_id", sec_uid), ("max_cursor", str(cursor or "0")),
-        ("count", str(count)),
-    ]
-    if uifid:
-        base.append(("uifid", uifid))
-    # 签名在追加 verifyFp/fp 之前算；fp 只放 a_bogus 之后，不参与签名
-    sign_url = _DY_API + "?" + urllib.parse.urlencode(base)
-    if fp:
-        tail = ("&verifyFp=" + urllib.parse.quote(fp, safe="")
-                + "&fp=" + urllib.parse.quote(fp, safe=""))
-    else:
-        tail = ""
-    d, status = None, 0
-    for attempt in range(2):
-        try:
-            a_bogus = sig(sign_url, user_agent=UA_DY)
-        except Exception:
-            a_bogus = ""
-        url = sign_url + (("&a_bogus=" + urllib.parse.quote(a_bogus, safe="")) if a_bogus else "") + tail
-        headers = {
-            "User-Agent": UA_DY,
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-            "Referer": "https://www.douyin.com/user/%s?" % sec_uid,
-            "Origin": "https://www.douyin.com",
-            "Sec-Fetch-Site": "same-site",
-            "Sec-Fetch-Mode": "cors",
-            "Sec-Fetch-Dest": "empty",
-            "Cookie": raw_cookie,
-            "x-tt-argus": "1",
-        }
-        if uifid:
-            headers["uifid"] = uifid
-        status = 0
-        try:
-            status, raw = _https_get_raw(url, headers, proxy)
-        except Exception:
-            raw = b""
-        d = None
-        if status == 200:
-            try:
-                d = json.loads(raw.decode("utf-8", "ignore"))
-            except Exception:
-                d = None
-        if (isinstance(d, dict)
-                and (d.get("aweme_list") or d.get("status_code") in (0, None))):
+def _first_url(v):
+    """从抖音的 {url_list:[...]} / 字符串 / 列表里取第一个可用地址。"""
+    if isinstance(v, str):
+        return _https(v)
+    if isinstance(v, dict):
+        for u in (v.get("url_list") or []):
+            if isinstance(u, str) and u.strip():
+                return _https(u)
+        return ""
+    if isinstance(v, list):
+        for u in v:
+            if isinstance(u, str) and u.strip():
+                return _https(u)
+    return ""
+
+
+def _douyin_creator_card(sec_uid, author0, fallback_name="抖音创作者"):
+    author0 = author0 if isinstance(author0, dict) else {}
+    avatar = ""
+    for key in ("avatar_larger", "avatar_300x300", "avatar_medium", "avatar_thumb"):
+        avatar = _first_url(author0.get(key))
+        if avatar:
             break
-        d = None
-        if attempt == 0:
-            time.sleep(0.5)         # 风控 / 抖动：换一个 a_bogus 时间戳重试一次
-    if not isinstance(d, dict):
-        raise RuntimeError(_DY_RISK_HINT if status in (401, 403) else DOUYIN_HINT)
-    awemes = d.get("aweme_list") or []
-    if not awemes and d.get("status_code") not in (0, None):
-        raise RuntimeError(DOUYIN_HINT)
+    return {
+        "id": "douyin:" + str(sec_uid or ""),
+        "platform": "douyin", "platform_name": "抖音",
+        "name": str(author0.get("nickname") or fallback_name or "抖音创作者"),
+        "url": "https://www.douyin.com/user/" + str(sec_uid or ""),
+        "avatar": avatar,
+    }
+
+
+def _douyin_parse_items(awemes):
+    """抖音接口的 aweme_list → 前端作品条目 + 第一条的作者信息。"""
     items = []
-    for a in awemes:
+    author0 = {}
+    for a in (awemes or []):
         if not isinstance(a, dict):
             continue
         aid = str(a.get("aweme_id") or "")
         if not aid:
             continue
+        if not author0 and isinstance(a.get("author"), dict) and a.get("author"):
+            author0 = a.get("author")
         video = a.get("video") or {}
         cover = ""
         for key in ("cover", "origin_cover", "dynamic_cover"):
@@ -1096,30 +1247,247 @@ def _douyin_user(sec_uid, cfg, cursor="0", limit=18):
             "date": _fmt_date(a.get("create_time")),
             "platform": "douyin",
         })
-    has_more = bool(d.get("has_more")) and bool(items)
-    author0 = (awemes[0].get("author") or {}) if awemes else {}
-    avatar = ""
-    for key in ("avatar_larger", "avatar_medium", "avatar_thumb"):
+    return items, author0
+
+
+def _douyin_web_get(api, base, cfg, referer="https://www.douyin.com/"):
+    """带登录 Cookie + a_bogus 签名的抖音 web GET（作品 / 喜欢 / 合集 / 原声共用）。"""
+    pairs, raw_cookie, logged = _douyin_cookie(cfg)
+    if not logged:
+        raise RuntimeError(_DY_NEED_LOGIN)
+    try:
+        import douyin_sign
+        sig = douyin_sign.generate_abogus  # 纯 Python a_bogus，见 douyin_sign.py
+    except Exception:
+        raise RuntimeError(DOUYIN_HINT)
+    uifid = pairs.get("UIFID") or pairs.get("UIFID_TEMP") or ""
+    fp = pairs.get("s_v_web_id") or ""
+    proxy = core.resolve_proxy("douyin", (cfg or {}).get("proxy"))
+    params = list(_DY_PARAMS) + [tuple(x) for x in (base or [])]
+    if uifid:
+        params.append(("uifid", uifid))
+    # 签名在追加 verifyFp/fp 之前算；fp 只放 a_bogus 之后，不参与签名
+    sign_url = api + "?" + urllib.parse.urlencode(params)
+    if fp:
+        tail = ("&verifyFp=" + urllib.parse.quote(fp, safe="")
+                + "&fp=" + urllib.parse.quote(fp, safe=""))
+    else:
+        tail = ""
+    d, status = None, 0
+    for attempt in range(2):
         try:
-            lst = (author0.get(key) or {}).get("url_list") or []
-            if lst and lst[0]:
-                avatar = lst[0]
-                break
+            a_bogus = sig(sign_url, user_agent=UA_DY)
         except Exception:
-            continue
+            a_bogus = ""
+        url = sign_url + (("&a_bogus=" + urllib.parse.quote(a_bogus, safe="")) if a_bogus else "") + tail
+        headers = {
+            "User-Agent": UA_DY,
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+            "Referer": referer,
+            "Origin": "https://www.douyin.com",
+            "Sec-Fetch-Site": "same-site",
+            "Sec-Fetch-Mode": "cors",
+            "Sec-Fetch-Dest": "empty",
+            "Cookie": raw_cookie,
+            "x-tt-argus": "1",
+        }
+        if uifid:
+            headers["uifid"] = uifid
+        status = 0
+        raw = b""
+        try:
+            status, raw = _https_get_raw(url, headers, proxy)
+        except Exception:
+            raw = b""
+        d = None
+        if status == 200:
+            try:
+                d = json.loads(raw.decode("utf-8", "ignore"))
+            except Exception:
+                d = None
+        if isinstance(d, dict) and (d.get("aweme_list") is not None
+                                    or d.get("mix_infos") is not None
+                                    or d.get("status_code") in (0, None)):
+            break
+        d = None
+        if attempt == 0:
+            time.sleep(0.5)         # 风控 / 抖动：换一个 a_bogus 时间戳重试一次
+    if not isinstance(d, dict):
+        raise RuntimeError(_DY_RISK_HINT if status in (401, 403) else DOUYIN_HINT)
+    return d
+
+
+def _douyin_user(sec_uid, cfg, cursor="0", limit=18, kind="works"):
+    """列抖音主页作品（kind=works）或公开的喜欢列表（kind=likes）。要登录态。"""
+    try:
+        count = max(10, min(20, int(limit or 18)))
+    except (TypeError, ValueError):
+        count = 18
+    if kind == "likes":
+        api = _DY_FAV_API
+        referer = "https://www.douyin.com/user/%s?showTab=like" % sec_uid
+    else:
+        kind = "works"
+        api = _DY_API
+        referer = "https://www.douyin.com/user/%s" % sec_uid
+    d = _douyin_web_get(api, [
+        ("sec_user_id", sec_uid), ("max_cursor", str(cursor or "0")),
+        ("count", str(count)),
+    ], cfg, referer)
+    awemes = d.get("aweme_list") or []
+    if not awemes and d.get("status_code") not in (0, None):
+        raise RuntimeError(DOUYIN_HINT)
+    items, author0 = _douyin_parse_items(awemes)
+    has_more = bool(d.get("has_more")) and bool(items)
+    hint = ""
+    if kind == "likes" and not items:
+        hint = "对方没公开「喜欢」列表，或者列表是空的；可以改看 TA 的「作品」或「合集」"
     return {
-        "ok": True, "mode": "videos",
-        "creator": {
-            "id": "douyin:" + sec_uid, "platform": "douyin",
-            "platform_name": "抖音",
-            "name": str(author0.get("nickname") or "抖音创作者"),
-            "url": "https://www.douyin.com/user/" + sec_uid,
-            "avatar": _https(avatar),
-        },
+        "ok": True, "mode": "videos", "kind": kind,
+        "creator": _douyin_creator_card(sec_uid, author0),
         "items": items, "total": 0, "has_more": has_more,
         "next": str(d.get("max_cursor") or "") if has_more else "",
+        "types": _DY_TYPES, "hint": hint,
     }
 
+
+def _douyin_music(sec_uid, cfg, cursor="0", limit=18):
+    """把主页作品里用过的原声整理成「音乐」列表（同一首只留一次，跳过没音频的）。"""
+    try:
+        count = max(10, min(20, int(limit or 18)))
+    except (TypeError, ValueError):
+        count = 18
+    d = _douyin_web_get(_DY_API, [
+        ("sec_user_id", sec_uid), ("max_cursor", str(cursor or "0")),
+        ("count", str(count)),
+    ], cfg, "https://www.douyin.com/user/%s" % sec_uid)
+    awemes = d.get("aweme_list") or []
+    if not awemes and d.get("status_code") not in (0, None):
+        raise RuntimeError(DOUYIN_HINT)
+    _items, author0 = _douyin_parse_items(awemes)
+    creator = _douyin_creator_card(sec_uid, author0)
+    tracks, seen = [], set()
+    for a in awemes:
+        if not isinstance(a, dict):
+            continue
+        m = a.get("music")
+        if not isinstance(m, dict):
+            continue
+        mid = str(m.get("id_str") or m.get("id") or "")
+        if not mid or mid in seen:
+            continue
+        u = _first_url(m.get("play_url"))
+        if not u:
+            continue
+        seen.add(mid)
+        cov = (_first_url(m.get("cover_medium")) or _first_url(m.get("cover_large"))
+               or _first_url(m.get("cover_thumb")))
+        try:
+            duration = int(m.get("duration") or 0)
+        except (TypeError, ValueError):
+            duration = 0
+        title = str(m.get("title") or "").strip() or "原声"
+        author = str(m.get("author") or m.get("owner_nickname") or "").strip() or creator["name"]
+        tracks.append({
+            "id": "douyin-music:" + mid, "url": u, "title": title,
+            "author": author, "cover": cov, "thumb": cov,
+            "duration": duration, "date": "", "platform": "douyin",
+            "kind": "audio", "audio_label": "音乐",
+        })
+    has_more = bool(d.get("has_more")) and bool(awemes)
+    if tracks:
+        hint = "按这条主页的作品整理出用过的原声，同一首只列一次；没有音频地址的原声已跳过"
+    else:
+        hint = "这条主页的作品里没找到可下载的原声（可能被下架或没有音频地址）"
+    return {
+        "ok": True, "mode": "videos", "kind": "music", "creator": creator,
+        "items": tracks, "total": 0, "has_more": has_more,
+        "next": str(d.get("max_cursor") or "") if has_more else "",
+        "types": _DY_TYPES, "hint": hint,
+    }
+
+
+def _douyin_mix_list(sec_uid, cfg, cursor="0", limit=18, name_hint=""):
+    """列抖音主页创建的合集（mix_infos）；点进某一个再看里面作品。"""
+    try:
+        count = max(5, min(20, int(limit or 18)))
+    except (TypeError, ValueError):
+        count = 18
+    d = _douyin_web_get(_DY_MIX_LIST_API, [
+        ("sec_user_id", sec_uid), ("cursor", str(cursor or "0")),
+        ("count", str(count)),
+    ], cfg, "https://www.douyin.com/user/%s" % sec_uid)
+    infos = d.get("mix_infos") or []
+    if not infos and d.get("status_code") not in (0, None):
+        raise RuntimeError(DOUYIN_HINT)
+    cols, author0 = [], {}
+    for m in infos:
+        if not isinstance(m, dict):
+            continue
+        mid = str(m.get("mix_id") or "")
+        if not mid:
+            continue
+        if not author0 and isinstance(m.get("author"), dict) and m.get("author"):
+            author0 = m.get("author")
+        st = m.get("statis") or {}
+        try:
+            cnt = int(st.get("updated_to_episode") or st.get("total") or 0)
+        except (TypeError, ValueError):
+            cnt = 0
+        cols.append({
+            "id": "douyin-mix:" + mid,
+            "platform": "douyin", "platform_name": "抖音",
+            "type": "mix", "list_id": mid,
+            "name": str(m.get("mix_name") or "合集"),
+            "cover": _first_url(m.get("cover_url")),
+            "count": cnt,
+            "desc": str(m.get("desc") or "")[:80],
+            "url": "https://www.douyin.com/collection/" + mid,
+        })
+    creator = _douyin_creator_card(sec_uid, author0, name_hint or "抖音创作者")
+    has_more = bool(d.get("has_more")) and bool(cols)
+    return {
+        "ok": True, "mode": "collections", "kind": "collections",
+        "creator": creator, "collections": cols,
+        "total": int(d.get("total") or len(cols)), "has_more": has_more,
+        "next": str(d.get("cursor") or "") if has_more else "",
+        "types": _DY_TYPES,
+        "hint": "" if cols else "TA 还没有创建合集（或者合集没有公开）",
+    }
+
+
+def _douyin_mix_aweme(mix_id, cfg, cursor="0", limit=18):
+    """某个抖音合集里的全部作品（按页取）。"""
+    try:
+        count = max(10, min(20, int(limit or 18)))
+    except (TypeError, ValueError):
+        count = 18
+    d = _douyin_web_get(_DY_MIX_AWEME_API, [
+        ("mix_id", str(mix_id)), ("cursor", str(cursor or "0")),
+        ("count", str(count)),
+    ], cfg, "https://www.douyin.com/collection/%s" % mix_id)
+    awemes = d.get("aweme_list") or []
+    if not awemes and d.get("status_code") not in (0, None):
+        raise RuntimeError(DOUYIN_HINT)
+    items, author0 = _douyin_parse_items(awemes)
+    sec = str(author0.get("sec_uid") or "")
+    creator = _douyin_creator_card(sec, author0, "抖音合集")
+    if not sec and not creator.get("avatar"):
+        creator["name"] = "抖音合集"
+    has_more = bool(d.get("has_more")) and bool(items)
+    return {
+        "ok": True, "mode": "videos", "kind": "collections", "creator": creator,
+        "items": items, "total": 0, "has_more": has_more,
+        "next": str(d.get("cursor") or d.get("max_cursor") or "") if has_more else "",
+        "types": _DY_TYPES,
+        "collection": {
+            "id": "douyin-mix:" + str(mix_id),
+            "platform": "douyin", "platform_name": "抖音",
+            "type": "mix", "list_id": str(mix_id),
+            "name": "合集", "url": "https://www.douyin.com/collection/%s" % mix_id,
+        },
+    }
 
 def _douyin_sec_from_url(url):
     """从主页地址里取 sec_uid（/user/…、/share/user/…、?sec_uid=… 都认）。"""
@@ -1205,8 +1573,13 @@ def _douyin_author_sec_uid(work_url, cfg):
     return str((item.get("author") or {}).get("sec_uid") or "")
 
 
-def _douyin_creator(url, cfg, cursor="0", limit=18):
-    """抖音：主页 / 分享短链 / 分享文案 / 单条作品 → 这个号的作品列表。"""
+def _douyin_creator(url, cfg, cursor="0", limit=18, kind="works"):
+    """抖音：主页 / 合集 / 分享短链 / 分享文案 / 单条作品 → 作品、喜欢、合集或原声列表。"""
+    kind = kind if kind in ("likes", "collections", "music") else "works"
+    p = urllib.parse.urlsplit(url).path or ""
+    mm = re.search(r"/collection/(\d{5,})", p) or re.search(r"/mix/(?:detail/)?(\d{5,})", p)
+    if mm:
+        return _douyin_mix_aweme(mm.group(1), cfg, cursor, limit)
     sec = _douyin_sec_from_url(url)
     if not sec:
         aid = _douyin_aid_from_url(url)
@@ -1220,7 +1593,11 @@ def _douyin_creator(url, cfg, cursor="0", limit=18):
             raise RuntimeError(
                 "这不是抖音主页链接：在抖音里进 TA 的主页 → 点「分享」→ 复制链接，"
                 "整段分享文案或 v.douyin.com/… 短链直接粘过来就行")
-    return _douyin_user(sec, cfg, cursor, limit)
+    if kind == "collections":
+        return _douyin_mix_list(sec, cfg, cursor, limit)
+    if kind == "music":
+        return _douyin_music(sec, cfg, cursor, limit)
+    return _douyin_user(sec, cfg, cursor, limit, kind)
 
 
 def _xhs_user(uid, cfg, cursor="", limit=30):
@@ -1280,9 +1657,7 @@ def _ytdlp_flat(url, cfg, page=1, limit=30):
     except Exception:
         raise RuntimeError("缺少 yt-dlp 组件，没法列举这个主页")
     pid, pname, _ = core.detect_platform(url)
-    proxy = ((cfg or {}).get("proxy") or "").strip()
-    if pid in core.OVERSEAS and not proxy:
-        proxy = core.resolve_proxy(pid, proxy)
+    proxy = core.resolve_proxy(pid, (cfg or {}).get("proxy"))
     ck = _cookie_path(pid)
     opts = {
         "quiet": True, "no_warnings": True, "skip_download": True,
@@ -1290,10 +1665,10 @@ def _ytdlp_flat(url, cfg, page=1, limit=30):
         "playliststart": (page - 1) * limit + 1,
         "playlistend": page * limit,
         "ignoreerrors": True, "socket_timeout": 15, "retries": 1,
+        # 空串 = 显式直连（yt-dlp 会关掉环境 / 系统代理）；国内频道别被梯子带走
+        "proxy": proxy or "",
         "http_headers": {"User-Agent": core.UA_PC},
     }
-    if proxy:
-        opts["proxy"] = proxy
     if os.path.isfile(ck):
         opts["cookiefile"] = ck
     try:
@@ -1456,9 +1831,10 @@ def _single_work_msg(final_url, h, p):
 
 
 def resolve(query, cfg=None, cursor="", limit=30, order="pubdate", keyword="",
-            refresh=False, name_hint=""):
-    """入口：URL -> 直接列作品；名字 -> 返回候选创作者。"""
+            refresh=False, name_hint="", kind="works"):
+    """入口：URL -> 直接列作品/喜欢/合集/原声；名字 -> 返回候选创作者。"""
     cfg = cfg or {}
+    kind = kind if kind in ("likes", "collections", "music") else "works"
     q = str(query or "").strip()
     if not q:
         return {"ok": False, "error": "先输入创作者名字或主页链接"}
@@ -1480,7 +1856,7 @@ def resolve(query, cfg=None, cursor="", limit=30, order="pubdate", keyword="",
         return search_creators(q, cfg)
 
     url = urls[0]
-    key = (url, str(cursor or ""), limit, order, keyword, name_hint)
+    key = (url, str(cursor or ""), limit, order, keyword, name_hint, kind)
     if not refresh:
         with _cache_lock:
             hit = _page_cache.get(key)
@@ -1493,12 +1869,27 @@ def resolve(query, cfg=None, cursor="", limit=30, order="pubdate", keyword="",
         h = (urllib.parse.urlsplit(url).hostname or "").lower()
         p = urllib.parse.urlsplit(url).path
         if _is_douyin_host(h):
-            r = _douyin_creator(url, cfg, cursor, limit)
+            r = _douyin_creator(url, cfg, cursor, limit, kind)
         elif "bilibili.com" in h:
+            lm = re.search(r"/(?:space/)?(\d+)/lists/(\d+)", p)
             m = re.search(r"(?:^|/)space/(\d+)", p) or re.search(r"^/(\d+)(?:/video)?/?$", p)
-            if m and not re.search(r"/lists/\d+", p):
-                r = _bili_space(m.group(1), cfg, page, limit, order, keyword,
-                                name_hint=name_hint)
+            if lm:
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+                lt = (qs.get("type") or ["season"])[0]
+                if lt not in ("season", "series"):
+                    lt = "season"
+                r = _bili_collection_items(lm.group(1), lm.group(2), lt, cfg, page, limit)
+            elif m and not re.search(r"/lists/\d+", p):
+                mid = m.group(1)
+                if kind == "likes":
+                    r = _bili_space_likes(mid, cfg, page, limit, name_hint=name_hint)
+                elif kind == "collections":
+                    r = _bili_collections(mid, cfg, page, limit, name_hint=name_hint)
+                elif kind == "music":
+                    raise RuntimeError("B站 没有原声列表；可以改看 TA 的「作品」「喜欢」或「合集」")
+                else:
+                    r = _bili_space(mid, cfg, page, limit, order, keyword,
+                                    name_hint=name_hint)
             elif re.search(r"/video/(?:BV|av)\w+", p, re.I):
                 raise RuntimeError(_single_work_msg(url, h, p))
             else:
@@ -1531,7 +1922,8 @@ def resolve(query, cfg=None, cursor="", limit=30, order="pubdate", keyword="",
                 "mode": "videos", "items": []}
 
     if r.get("ok"):
-        r["items"] = r["items"][:MAX_ITEMS]
+        if "items" in r:
+            r["items"] = r["items"][:MAX_ITEMS]
         with _cache_lock:
             if len(_page_cache) > 120:
                 _page_cache.clear()

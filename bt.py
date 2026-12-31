@@ -77,7 +77,9 @@ class Rpc(object):
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST")
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+        # 本地 JSON-RPC 显式直连，免得环境变量里的 HTTP_PROXY 把 127.0.0.1 带走
+        with (urllib.request.build_opener(
+                urllib.request.ProxyHandler({})).open(req, timeout=self.timeout)) as r:
             d = json.loads(r.read().decode("utf-8", "replace"))
         if "error" in d and d["error"]:
             err = d["error"]

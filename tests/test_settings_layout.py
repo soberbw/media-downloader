@@ -44,12 +44,14 @@ def norm(s):
     return re.sub(r"\s+", " ", s or "").strip()
 
 
-print("== 面板尺寸 ==")
+print("== 面板尺寸：高度跟着内容走，不写死 ==")
 set_card = norm(rule(".set-card"))
-check("max-width: 700px" in set_card, "面板放宽到 700（原来 620，路径和控件都更松快）")
-check(re.search(r"height:\s*min\(668px,\s*calc\(100vh - 48px\)\)", set_card) is not None,
-      "高度按窗口算，默认窗口下能装下支持网站那两行")
-check("620px" not in set_card, "没有残留旧的 620 高")
+check("max-width: 700px" in set_card, "面板保持 700 宽")
+check("min-height: min(748px, calc(100vh - 44px))" in set_card,
+      "常用页按内容自动撑开，只给短页垫一个底")
+check(re.search(r"(?<![-\w])height\s*:", set_card) is None,
+      "没有固定 height —— 内容再多也自动长高，不靠下滑才看得全")
+check("620px" not in set_card and "668px" not in set_card, "没有残留旧的固定高度")
 
 print("== 滚动条：平时隐形，滚动才浮出来 ==")
 body_rule = norm(rule(".drawer-body"))
@@ -78,24 +80,37 @@ check(re.search(r"function setPane[\s\S]{0,400}refreshDrawerFades\(\)", JS) is n
 check("ResizeObserver" in JS, "窗口拉大拉小时跟着重算")
 
 print("== 窗口矮 / 窄：收支持网站，而不是让它滚 ==")
-m = re.search(r"@media\s*\(max-height:\s*720px\),\s*\(max-width:\s*760px\)\s*\{([\s\S]*?)\n\}", CSS)
-check(m is not None, "矮窗 / 窄窗那条媒体查询在")
+m = re.search(r"@media\s*\(max-height:\s*800px\),\s*\(max-width:\s*760px\)\s*\{([\s\S]*?)\n\}", CSS)
+check(m is not None, "矮窗（800 以下）/ 窄窗那条媒体查询在")
 if m:
     block = m.group(1)
     check("#supBox { display: none; }" in block, "这一档里把「支持网站」收起来")
-    check("min(610px" in block, "卡片跟着矮一截，不留大片空白")
+    check("height:" not in block.replace("min-height:", ""), "不再把卡片钉死成一个矮高度")
 
-m2 = re.search(r"@media\s*\(max-height:\s*640px\)\s*\{([\s\S]*?)\n\}", CSS)
-check(m2 is not None, "接近窗口下限（600）时的紧凑档在")
+m2 = re.search(r"@media\s*\(max-height:\s*800px\)\s*\{([\s\S]*?)\n\}", CSS)
+check(m2 is not None, "矮窗的紧凑档（800）在")
 if m2:
     block2 = m2.group(1)
-    check("padding: 5px 0" in block2, "紧凑档收行距")
-    check("padding-bottom: 4px" in block2, "紧凑档收底部内边距，600 高也能全露出来")
+    check(".set-card .set-body .row { padding: 5px 0; }" in block2, "紧凑档收行距")
+    check(".drawer-foot.set-foot { padding: 8px 26px 10px; }" in block2, "紧凑档收底部按钮条")
+    check(".set-card .set-body { padding-bottom: 4px; }" in block2,
+          "紧凑档收底部内边距，600 高也能全露出来")
 
-# 顺序要紧：.mcard .set-body 的基础 padding 在后面，紧凑档必须写在它之后才盖得住
-i_base = CSS.find(".mcard .set-body { padding: 12px 26px 10px; }")
-i_compact = CSS.find("@media (max-height: 640px)")
-check(i_base > 0 and i_compact > i_base, "紧凑档排在基础内边距之后（同权重靠顺序覆盖）")
+m3 = re.search(r"@media\s*\(max-height:\s*740px\)\s*\{([\s\S]*?)\n\}", CSS)
+check(m3 is not None and ".set-note { display: none; }" in m3.group(1),
+      "窗口压到 740 以下时说明小字收起，控件仍在一屏里")
+
+# 顺序要紧：紧凑档的选择器必须比基础规则权重高（.drawer-foot / .acct-entry
+# 的基础规则排在样式表更后面，同权重会被按顺序盖回去）
+check(".drawer-foot.set-foot" in CSS and ".set-card .set-body .acct-entry" in CSS,
+      "紧凑档规则用更高权重，不被后面出现的基础规则盖掉")
+
+print("== 按作者分文件夹的开关不另占一行 ==")
+check(".row-c.name-row { flex-direction: row;" in CSS, "文件名下拉和开关并排")
+check(".row-c.name-row select { flex: 1 1 0;" in CSS, "下拉自动让位收缩，窄窗也不横向溢出")
+check(".row-c.name-row .chip { flex: 0 0 auto; white-space: nowrap; }" in CSS, "开关不换行")
+check('id="cfgAuthorDir"' in HTML and "name-row" in HTML, "开关放在文件名那一行里")
+check(HTML.count('class="row-c chips"') == 1, "没有为开关多加一行独立的 chips 行")
 
 print("== 别把别的弹窗带坏 ==")
 check('id="drawer"' in HTML and "class=\"drawer-body set-body\"" in HTML, "设置页还是 set-body 那个容器")

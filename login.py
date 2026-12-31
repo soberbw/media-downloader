@@ -31,6 +31,9 @@ import urllib.request
 
 import paths
 
+# 登录态校验访问的都是国内站，显式直连：别跟着系统 / 环境变量代理走梯子
+_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 COOKIE_DIR = paths.cookie_dir()
 PROFILE_DIR = os.path.join(COOKIE_DIR, "_profile")   # 旧版遗留，保留仅为兼容
@@ -261,7 +264,7 @@ def _probe_xhs():
             "https://www.xiaohongshu.com/user/profile/",
             headers={"User-Agent": _XHS_UA, "Cookie": ck,
                      "Referer": "https://www.xiaohongshu.com/"})
-        html = urllib.request.urlopen(req, timeout=6).read().decode("utf-8", "ignore")
+        html = _DIRECT_OPENER.open(req, timeout=6).read().decode("utf-8", "ignore")
     except Exception:
         return {}     # 网络不通就算了，别在界面上乱报失效
 
@@ -364,7 +367,7 @@ def _probe_yuanbao():
                  "Referer": "https://yuanbao.tencent.com/chat",
                  "User-Agent": _YB_UA, "Cookie": ck, "x-source": "web"})
     try:
-        with urllib.request.urlopen(req, timeout=6) as r:
+        with _DIRECT_OPENER.open(req, timeout=6) as r:
             raw = r.read().decode("utf-8", "ignore")
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):

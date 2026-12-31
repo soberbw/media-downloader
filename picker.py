@@ -28,6 +28,71 @@ def pick_folder(initial=None, title="选择下载目录", parent=None):
     return _pick_tk(initial, title)
 
 
+def pick_file(initial=None, title="选择文件", parent=None):
+    """弹系统「选择文件」框。返回绝对路径；用户取消或失败返回空字符串。"""
+    if _IS_WIN:
+        try:
+            import picker_win
+        except Exception:
+            return _pick_file_tk(initial, title)
+        return picker_win.pick_file(initial=initial, title=title, parent=parent)
+    if _IS_MAC:
+        return _pick_file_mac(initial, title)
+    return _pick_file_tk(initial, title)
+
+
+def _pick_file_mac(initial, title):
+    bits = ["POSIX path of (choose file with prompt " + _as_str(title)]
+    if initial and os.path.isdir(os.path.dirname(initial) if os.path.isfile(initial) else initial):
+        d = os.path.dirname(initial) if os.path.isfile(initial) else initial
+        bits.append(" default location POSIX file " + _as_str(d))
+    bits.append(")")
+    try:
+        r = subprocess.run(["osascript", "-e", "".join(bits)],
+                           capture_output=True, text=True, timeout=1800)
+    except Exception:
+        return _pick_file_tk(initial, title)
+    if r.returncode != 0:
+        err = (r.stderr or "")
+        if "-128" in err or "User canceled" in err or "用户已取消" in err:
+            return ""
+        return _pick_file_tk(initial, title)
+    return (r.stdout or "").strip()
+
+
+def _pick_file_tk(initial, title):
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except Exception:
+        return ""
+    try:
+        root = tk.Tk()
+    except Exception:
+        return ""
+    try:
+        root.withdraw()
+        try:
+            root.attributes("-topmost", True)
+        except Exception:
+            pass
+        init = ""
+        if initial:
+            init = os.path.dirname(initial) if os.path.isfile(initial) else initial
+        got = filedialog.askopenfilename(
+            initialdir=init or os.path.expanduser("~"),
+            title=title,
+            filetypes=[("Cookie / 文本", "*.txt"), ("所有文件", "*.*")])
+        return got or ""
+    except Exception:
+        return ""
+    finally:
+        try:
+            root.destroy()
+        except Exception:
+            pass
+
+
 def _as_str(s):
     """AppleScript 字符串字面量：先把反斜杠和引号转义掉。"""
     return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'

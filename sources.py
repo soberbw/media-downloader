@@ -23,6 +23,9 @@ import urllib.request
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
+# 直连 opener：显式屏蔽系统代理与环境变量代理（国内源 / 直连兜底共用）
+_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 
 class SkipSource(Exception):
     """这个源本次不适用（不是故障），说人话告诉用户就行。"""
@@ -357,13 +360,17 @@ def sources_for_ui(cfg):
 
 
 # ---------- 通用小工具 ----------
-def _fetch(url, timeout=10, referer=None):
+def _fetch(url, timeout=10, referer=None, proxy=""):
     headers = {"User-Agent": UA, "Accept": "*/*",
                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"}
     if referer:
         headers["Referer"] = referer
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    p = (proxy or "").strip()
+    op = (urllib.request.build_opener(
+              urllib.request.ProxyHandler({"http": p, "https": p})) if p
+          else _DIRECT_OPENER)
+    with op.open(req, timeout=timeout) as r:
         return r.read().decode("utf-8", "replace")
 
 
@@ -409,11 +416,11 @@ def _mixkit_slug(kw):
     return s or "all"
 
 
-def _mixkit_hq(vid, timeout=8):
+def _mixkit_hq(vid, timeout=8, proxy=""):
     """去下载弹窗里把 1080p 的真实直链抠出来；拿不到就返回空，用预览直链兜底。"""
     u = "https://mixkit.co/free-stock-video/download/%s/?context=sidebar&type=1080p" % vid
     try:
-        t = _fetch(u, timeout, referer="https://mixkit.co/")
+        t = _fetch(u, timeout, referer="https://mixkit.co/", proxy=proxy)
         m = re.search(r'data-download--modal-url-value="([^"]+)"', t)
         return html_mod.unescape(m.group(1)) if m else ""
     except Exception:
@@ -425,7 +432,7 @@ def _mixkit(kw, limit, cfg, proxy):
     if not en:
         raise SkipSource("Mixkit 只认英文关键词，试试 city / rain / night（已跳过）")
     url = "https://mixkit.co/free-stock-video/%s/" % _mixkit_slug(en)
-    t = _fetch(url, 12, referer="https://mixkit.co/")
+    t = _fetch(url, 12, referer="https://mixkit.co/", proxy=proxy)
     blocks = re.split(r'class="item-grid-card"', t)[1:limit + 8]
     cards = []
     for b in blocks:
@@ -458,7 +465,7 @@ def _mixkit(kw, limit, cfg, proxy):
     # 前 10 条并发换成 1080p 直链。失败就留着页面给的预览直链，
     # 至少还能下，不会出现「点了下载却什么都没有」。
     with cf.ThreadPoolExecutor(max_workers=8) as ex:
-        hqs = list(ex.map(lambda c: _mixkit_hq(c["id"][2:]), cards[:10]))
+        hqs = list(ex.map(lambda c: _mixkit_hq(c["id"][2:], proxy=proxy), cards[:10]))
     for c, hq in zip(cards[:10], hqs):
         if hq:
             c["download"] = hq
@@ -467,11 +474,11 @@ def _mixkit(kw, limit, cfg, proxy):
 
 
 # ---------- 适配器 3：Mixkit 音效（免费可商用，wav 直链） ----------
-def _mixkit_sfx_hq(vid, timeout=8):
+def _mixkit_sfx_hq(vid, timeout=8, proxy=""):
     """下载弹窗里给的是 wav 原文件，比页面上的 mp3 预览好。"""
     u = "https://mixkit.co/free-sound-effects/download/%s/?context=item+grid" % vid
     try:
-        t = _fetch(u, timeout, referer="https://mixkit.co/")
+        t = _fetch(u, timeout, referer="https://mixkit.co/", proxy=proxy)
         m = re.search(r'data-download--modal-url-value="([^"]+)"', t)
         return html_mod.unescape(m.group(1)) if m else ""
     except Exception:
@@ -486,7 +493,7 @@ def _mixkit_sfx(kw, limit, cfg, proxy):
     for en in terms:
         url = "https://mixkit.co/free-sound-effects/%s/" % _mixkit_slug(en)
         try:
-            t = _fetch(url, 12, referer="https://mixkit.co/")
+            t = _fetch(url, 12, referer="https://mixkit.co/", proxy=proxy)
         except Exception as e:
             errs.append(e)
             continue
@@ -522,7 +529,7 @@ def _mixkit_sfx(kw, limit, cfg, proxy):
             raise RuntimeError(str(errs[0]) or type(errs[0]).__name__)
         raise SkipSource("没找到「%s」的音效，换个说法试试" % kw)
     with cf.ThreadPoolExecutor(max_workers=8) as ex:
-        hqs = list(ex.map(lambda c: _mixkit_sfx_hq(c["id"][2:]), cards[:10]))
+        hqs = list(ex.map(lambda c: _mixkit_sfx_hq(c["id"][2:], proxy=proxy), cards[:10]))
     for c, hq in zip(cards[:10], hqs):
         if hq:
             c["download"] = hq
@@ -539,7 +546,7 @@ def _freesound(kw, limit, cfg, proxy):
     for q in terms[:2]:
         u = "https://freesound.org/search/?q=" + urllib.parse.quote(q)
         try:
-            t = _fetch(u, 12, referer="https://freesound.org/")
+            t = _fetch(u, 12, referer="https://freesound.org/", proxy=proxy)
         except Exception as e:
             errs.append(e)
             continue
@@ -589,7 +596,20 @@ def _dig(obj, path):
 
 def _custom_json(src, kw, limit, cfg, proxy):
     u = site_url(src["url"], kw).replace("{limit}", str(limit))
-    t = _fetch(u, src.get("timeout") or 12)
+    try:
+        # 先直连：国内自建接口不该被梯子拖慢
+        t = _fetch(u, src.get("timeout") or 12)
+    except Exception:
+        # 直连不通再试梯子（接口可能挂在境外）；没有可用代理就把原错误抛出去
+        px = ""
+        try:
+            import core
+            px = core.resolve_proxy("youtube", proxy or "")
+        except Exception:
+            px = ""
+        if not px:
+            raise
+        t = _fetch(u, src.get("timeout") or 12, proxy=px)
     try:
         d = json.loads(t)
     except Exception:
@@ -620,20 +640,17 @@ def _custom_json(src, kw, limit, cfg, proxy):
 
 def _fetch_json(url, proxy=None, timeout=14):
     """给电子书源用：_fetch 只返回文本，这个直接解 JSON。
-    proxy 传进来时临时装一层， urllib 默认读环境代理。"""
+    proxy 为空时显式直连；境外站点由调用方传入解析好的代理。"""
     req = urllib.request.Request(url, headers={
         "User-Agent": UA, "Accept": "application/json",
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"})
-    if proxy:
-        try:
-            handler = urllib.request.ProxyHandler({
-                "http": proxy, "https": proxy})
-            opener = urllib.request.build_opener(handler)
-            with opener.open(req, timeout=timeout) as r:
-                return json.loads(r.read().decode("utf-8", "replace"))
-        except Exception:
-            pass
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    p = (proxy or "").strip()
+    if p:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": p, "https": p}))
+    else:
+        opener = _DIRECT_OPENER
+    with opener.open(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
@@ -764,16 +781,33 @@ _ADAPTERS = {"bili": _bili, "youtube": _youtube,
              "mixkit": _mixkit, "mixkit_sfx": _mixkit_sfx,
              "freesound": _freesound, "openlibrary": _openlibrary}
 
+# 国内源直连；境外源才走系统代理 / 本机梯子
+_DOMESTIC_SRC = ("bili", "cms")
+_OVERSEAS_SRC = ("youtube", "mixkit", "mixkit_sfx", "freesound", "openlibrary")
+
+
+def _source_proxy(sid, proxy):
+    p = (proxy or "").strip()
+    if sid in _DOMESTIC_SRC:
+        return ""
+    if sid in _OVERSEAS_SRC:
+        try:
+            import core
+            return core.resolve_proxy("book" if sid == "openlibrary" else "youtube", p)
+        except Exception:
+            return p
+    return p
+
 
 def run_source(src, kw, limit, cfg=None, proxy=None):
     """跑一个来源。失败抛异常，调度器负责转成一句人话。"""
     sid = src["id"]
     if src.get("cms"):
         import cms
-        return cms.search(src, kw, limit, proxy)
+        return cms.search(src, kw, limit, _source_proxy("cms", proxy))
     if src.get("custom"):
-        return _custom_json(src, kw, limit, cfg, proxy)
+        return _custom_json(src, kw, limit, cfg, _source_proxy(sid, proxy))
     fn = _ADAPTERS.get(sid)
     if not fn:
         raise RuntimeError("不认识的来源 " + sid)
-    return fn(kw, limit, cfg, proxy)
+    return fn(kw, limit, cfg, _source_proxy(sid, proxy))

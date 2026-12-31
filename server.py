@@ -41,7 +41,7 @@ import login as login_mod  # noqa: E402
 import picker  # noqa: E402
 import updater as updater_mod  # noqa: E402
 
-APP_VERSION = "1.24.42"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
+APP_VERSION = "1.24.43"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
 UPDATE_REPO = "soberbw/media-downloader"
 # 本次服务进程的随机标识：扩展探活（/api/ping）时发现它变了，就知道软件重启过，
 # 马上同步一次登录态，界面不用等 15 分钟的定时器才认出小助手
@@ -62,6 +62,7 @@ DEFAULT_CFG = {
     "sph_token": "",    # 视频号解析接口的 Bearer 凭证（没有就留空）
     "push_key": "",     # 「一键收网页」书签的钥匙，存住免得重启后书签失效
     "name_tpl": "{date}_{platform}_{author}_{title}",   # 默认按日期_平台_作者_标题命名，空 = 沿用解析器自己的命名
+    "author_dir": True,      # 按作者 / UP主 建子文件夹：下载目录/作者名/视频.mp4
     "save_cover": False,     # 下载完顺手存一张封面
     "down_subs": False,      # 顺便把字幕存成 .srt
     "save_danmaku": False,   # B站弹幕存成同名 .xml（附件都收进同名文件夹）
@@ -69,6 +70,8 @@ DEFAULT_CFG = {
     "custom_sites": [],      # 自己加的资源站搜索入口：{name,url(含{q}),tip}
     "custom_sources": [],    # 自己接的第三方 JSON 接口：见 sources.py
     "auto_update": True,     # 有新版后台下好、空闲时自动替换并重启
+    "background": False,     # 关窗口后缩到托盘继续跑（桌面壳的「常驻后台」选项）
+    "close_action": "",      # 关窗时还有任务在跑：""=问一次，"tray"=缩到后台，"exit"=直接退
 }
 
 PORT_MIN = 8765
@@ -208,6 +211,9 @@ _LAST_USER = [time.time()]
 _QUIET_SECS = float(os.environ.get("VDL_UPDATE_QUIET") or 600)
 # 兜底：下好这么久还没装，只要手头没任务就装上，别一直挂着
 _READY_MAX = float(os.environ.get("VDL_UPDATE_MAXWAIT") or 12 * 3600)
+# 窗口现在是不是缩到托盘 / 最小化了。缩起来说明用户没在看界面，
+# 下好的新版不用再等十分钟安静期，手头没任务就可以直接换。
+_WIN_HIDDEN = [False]
 
 
 def note_user():
@@ -261,6 +267,19 @@ def _busy_tasks():
         return False
 
 
+def _silent_restart_mark():
+    """更新器重新拉起软件前留的便签。桌面壳看到它就明白：这是「无感重启」，
+    只需把现有窗口切到新服务，不抢焦点、也不把缩在托盘里的窗口弹出来。"""
+    return paths_mod.data_file(".silent-restart")
+
+
+def _clear_silent_restart():
+    try:
+        os.remove(_silent_restart_mark())
+    except OSError:
+        pass
+
+
 def _apply_update(prepared, relaunch=True):
     """写替换计划 → 起独立助手 → 主程序退出，助手接着换文件。
 
@@ -292,8 +311,15 @@ def _apply_update(prepared, relaunch=True):
                      detail="已更新好，重启软件生效" if ok else "替换失败，已回滚",
                      error="" if ok else msg)
             return ok
+        if relaunch:
+            try:
+                with open(_silent_restart_mark(), "w", encoding="ascii") as _f:
+                    _f.write(str(time.time()))
+            except OSError:
+                pass          # 便签写不了只影响「静默切窗口」，更新照常
         ok, msg = updater_mod.spawn_helper(plan)
         if not ok:
+            _clear_silent_restart()
             _set_upd(state="error", detail="更新没成，可手动下载", error=msg)
             return False
         if not relaunch:
@@ -314,7 +340,7 @@ def _apply_update(prepared, relaunch=True):
 
 
 def _ready_to_apply():
-    """下好的包现在能不能装：没任务在跑，而且人已经离开（或等太久了）。"""
+    """下好的包现在能不能装：没任务在跑，而且人已经离开（或窗口缩在后台 / 等太久了）。"""
     with _UPD_LOCK:
         prepared, state = _UPD_PREPARED, _UPD["state"]
     if not prepared or state != "waiting":
@@ -322,7 +348,7 @@ def _ready_to_apply():
     if _busy_tasks():
         return None
     age = time.time() - float(prepared.get("at") or 0)
-    if user_idle() >= _QUIET_SECS or age >= _READY_MAX:
+    if _WIN_HIDDEN[0] or user_idle() >= _QUIET_SECS or age >= _READY_MAX:
         return prepared
     return None
 
@@ -359,6 +385,7 @@ def _auto_check_loop():
     """启动先查一次，之后隔一阵再查——软件常驻好几天也能拿到新版。
 
     间隔带随机抖动：大家都盯同一个 GitHub 接口，整点一起打容易被限流。
+    线程一直在跑，开关每次现读配置：运行中关掉 / 打开都立刻生效。
     """
     try:
         time.sleep(float(os.environ.get("VDL_UPDATE_FIRST") or 6))
@@ -366,11 +393,12 @@ def _auto_check_loop():
         time.sleep(6)
     while True:
         try:
-            with _UPD_LOCK:
-                busy, state = _UPD_BUSY, _UPD["state"]
-            # 正在下载 / 等着装 / 正在装的时候别插一脚
-            if not busy and state in ("idle", "error", "done", "manual"):
-                _update_worker()
+            if CFG.get("auto_update", True):
+                with _UPD_LOCK:
+                    busy, state = _UPD_BUSY, _UPD["state"]
+                # 正在下载 / 等着装 / 正在装的时候别插一脚
+                if not busy and state in ("idle", "error", "done", "manual"):
+                    _update_worker()
         except Exception as e:
             updater_mod.log("自动检查更新出错: %r" % (e,))
         try:
@@ -734,7 +762,8 @@ class Handler(BaseHTTPRequestHandler):
                 "Referer": _img_referer(host),
                 "Accept": "image/avif,image/webp,image/*,*/*;q=0.8",
             })
-            with urllib.request.urlopen(req, timeout=15) as r:
+            # 封面 / 试听都来自国内图床和音乐 CDN：直连，别跟着系统代理走
+            with _PING_OPENER.open(req, timeout=15) as r:
                 data = r.read()
                 ct = r.headers.get("Content-Type") or ""
             if not ct.startswith("image/"):
@@ -836,7 +865,7 @@ class Handler(BaseHTTPRequestHandler):
             headers["Range"] = rng
         try:
             req = urllib.request.Request(info["url"], headers=headers)
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with _PING_OPENER.open(req, timeout=30) as r:
                 ctype = r.headers.get("Content-Type") or "audio/mpeg"
                 if "html" in ctype.lower() or "json" in ctype.lower():
                     self.send_error(502)
@@ -1112,7 +1141,8 @@ class Handler(BaseHTTPRequestHandler):
                     order=str(data.get("order") or "pubdate"),
                     keyword=str(data.get("keyword") or ""),
                     refresh=bool(data.get("refresh")),
-                    name_hint=str(data.get("name_hint") or ""))
+                    name_hint=str(data.get("name_hint") or ""),
+                    kind=str(data.get("kind") or "works"))
             except Exception as e:
                 r = {"ok": False, "error": "列举失败：" + str(e)[:140],
                      "mode": "videos", "items": []}
@@ -1149,6 +1179,11 @@ class Handler(BaseHTTPRequestHandler):
                     "thumb": str(it.get("thumb") or it.get("cover") or "")[:500],
                     "author": str(it.get("author") or "")[:80],
                 }
+                # 音乐 / 原声：直链 mp3 也要按音频归档，并带 Referer 过 CDN 校验
+                if str(it.get("kind") or "") == "audio":
+                    hints[u]["audio_label"] = str(it.get("audio_label") or "音乐")[:10]
+                    if str(it.get("platform") or "") == "douyin":
+                        hints[u]["referer"] = "https://www.douyin.com/"
             if not urls:
                 self._json({"ok": False, "error": "先勾选要下载的作品", "added": [], "skipped": []})
                 return
@@ -1634,9 +1669,17 @@ class Handler(BaseHTTPRequestHandler):
                     if k in data:
                         CFG[k] = str(data[k]).strip()
                 if "auto_update" in data:
+                    was_auto = bool(CFG.get("auto_update", True))
                     CFG["auto_update"] = bool(data["auto_update"])
                     with _UPD_LOCK:
                         _UPD["auto"] = CFG["auto_update"]
+                    if CFG["auto_update"] and not was_auto:
+                        # 运行中重新打开开关：立刻在后台查一次，不用等下一个周期
+                        start_update()
+                if "background" in data:
+                    CFG["background"] = bool(data["background"])
+                if "close_action" in data and data["close_action"] in ("", "tray", "exit"):
+                    CFG["close_action"] = data["close_action"]
                 if "save_cover" in data:
                     CFG["save_cover"] = bool(data["save_cover"])
                 if "down_subs" in data:
@@ -1645,6 +1688,8 @@ class Handler(BaseHTTPRequestHandler):
                     CFG["save_danmaku"] = bool(data["save_danmaku"])
                 if "save_desc" in data:
                     CFG["save_desc"] = bool(data["save_desc"])
+                if "author_dir" in data:
+                    CFG["author_dir"] = bool(data["author_dir"])
                 if "concurrency" in data:
                     try:
                         CFG["concurrency"] = max(1, min(8, int(data["concurrency"])))
@@ -1787,6 +1832,17 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._json({"ok": False, "canceled": True})
 
+        elif p == "/api/pickfile":
+            # 选 Cookie 文件之类的单个文件（不是文件夹）；取消就静默返回
+            start = (data.get("path") or CFG.get("cookies_file") or "").strip()
+            got = picker.pick_file(initial=start, title="选择文件")
+            if got and os.path.isfile(got):
+                self._json({"ok": True, "path": got})
+            elif got:
+                self._json({"ok": False, "error": "这个文件不存在"})
+            else:
+                self._json({"ok": False, "canceled": True})
+
         elif p == "/api/alive":
             # 页面刚加载完：撤销一次待执行的退出（用于区分"刷新"和"关窗"）
             cancel_quit()
@@ -1796,6 +1852,12 @@ class Handler(BaseHTTPRequestHandler):
             # 真实操作的心跳（鼠标 / 键盘 / 播放中）。看门线程靠它判断人走没走。
             note_user()
             self._json({"ok": True, "idle": round(user_idle(), 1)})
+
+        elif p == "/api/winstate":
+            # 窗口最小化 / 缩到托盘时，桌面壳直接告诉我们「人现在没在看界面」。
+            # 下好的新版就不用干等十分钟安静期，手头没任务就马上换。
+            _WIN_HIDDEN[0] = bool(data.get("hidden"))
+            self._json({"ok": True, "hidden": _WIN_HIDDEN[0]})
 
         elif p in ("/api/img_save", "/api/img/save"):
             # 单张保存：复制一份到下载目录根下
@@ -1898,6 +1960,7 @@ def free_port(start=PORT_MIN, end=PORT_MAX):
 
 # 空代理 opener：一次建好反复用。build_opener 在本机实测 10ms/次，
 # 探活这种毫秒级路径上重建一次就把整条链路拖慢一个数量级。
+# 国内站点的封面 / 试听 / 本地探活共用它，显式直连，不吃系统代理。
 _PING_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -2401,8 +2464,7 @@ def main():
     # 下好的包由看门线程盯着，等用户离开十来分钟、或者关软件的时候才换上去。
     # 回归测试用 VDL_FORCE_NEW 起隔离实例：只要没另外指定更新源，就别碰线上 Release。
     _auto_ok = (
-        CFG.get("auto_update", True)
-        and os.environ.get("VDL_NO_AUTO_UPDATE") != "1"
+        os.environ.get("VDL_NO_AUTO_UPDATE") != "1"
         and not (os.environ.get("VDL_FORCE_NEW") == "1"
                  and not os.environ.get("VDL_UPDATE_API"))
     )

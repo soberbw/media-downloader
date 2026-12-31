@@ -110,7 +110,13 @@ def main():
                 assert bad not in txt, "「%s」还占着设置的地方" % bad
             log("  OK 常用项全平铺（%.0fx%.0f），解析接口 / 视频号 / 自动更新开关都不在" % (c0["w"], c0["h"]))
 
-            # ①b 支持网站：收在这页最下面，小字一排，不用滚就看得见
+            # ①b 支持网站：平时只留一句摘要，点开才列全
+            assert pg.locator('#supSum').is_visible(), "支持网站摘要没露出来"
+            assert not pg.locator('#support').is_visible(), "支持网站默认就该收着"
+            assert "23" in pg.inner_text('#supSum') and "查看全部" in pg.inner_text('#supSum'), \
+                "摘要没写站数和「查看全部」: %s" % pg.inner_text('#supSum')
+            pg.locator('#supSum').click()
+            pg.wait_for_timeout(150)
             sup = pg.evaluate("""() => {
                 const box = document.querySelector('#supBox');
                 if (!box) return null;
@@ -131,8 +137,8 @@ def main():
             assert sup["n"] >= 15, "支持网站列少了: %s" % sup
             for want in ("B站", "抖音", "网易云音乐"):
                 assert want in sup["text"], "支持列表里少了 %s" % want
-            assert "视频号" not in sup["text"], "视频号还挂在支持列表里"
-            assert sup["visible"] and sup["scroll"] <= 0, "支持网站要滚才看得见: %s" % sup
+            assert "视频号" in sup["text"], "视频号（登录后能下）应该在支持列表里"
+            assert sup["visible"], "点开后支持列表没露出来: %s" % sup
             assert sup["font"] <= 12, "支持网站不是小字: %s" % sup["font"]
             log("  OK 支持网站收在设置最下面（%d 个，%.1fpx，不用滚）" % (sup["n"], sup["font"]))
             pg.screenshot(path=SHOT)

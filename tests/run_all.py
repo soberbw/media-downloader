@@ -53,6 +53,7 @@ CORE = [
     "test_task_eta_ui.py",
     "test_bookfilter_gap.py",
     "test_book_search.py",
+    "test_net_split.py",
     "test_resize_heal.py",
     "test_bt.py",
     "test_cms.py",
@@ -64,9 +65,12 @@ CORE = [
     "test_properties.py",
     "test_speed.py",
     "test_creator.py",
+    "test_creator_kinds.py",
     "test_hongguo.py",
     "test_audio_extract.py",
     "test_pause_dedupe.py",
+    "test_author_dir.py",
+    "test_background_tray.py",
 ]
 
 # 离线组：不联网、不开浏览器、不弹窗。比核心集多一个图标测试（要 Pillow）。

@@ -150,8 +150,12 @@ def main():
           "前端按配置回填弹窗和拦截下载")
     check("#dirPop" in js and '"#dirPop"' in js,
           "弹窗进统一的关闭 / 遮罩 / Esc 流程")
-    check(".idle-tip .idle-dir" in css and ".dir-card" in css,
-          "入口胶囊和弹窗样式都在")
+    check(".idle-tip .idle-dir-pill" in css and ".idle-dir-set" in css and ".dir-card" in css,
+          "两段式入口胶囊（打开文件夹 + 设置）和弹窗样式都在")
+    check('id="openDir"' not in html and "打开下载位置" not in html
+          and "function openOutDir" in js and 'id="idleDirSet"' in js.replace("'", '\"')
+          and 'id="dirPopOpen"' in html,
+          "顶栏「打开下载位置」删掉并进空态胶囊左段与弹窗「打开文件夹」")
 
     print("ALL PASS (%d)" % ok)
 

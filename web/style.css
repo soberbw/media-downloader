@@ -4462,27 +4462,43 @@ body.tab-creator .idle-tip { display: none; }
   white-space: nowrap;
 }
 
-/* 空状态只留一个轻量「下载位置」入口（带文件夹小图标），点击弹设置窗 */
-.idle-tip .idle-dir {
-  display: inline-flex; align-items: center; gap: 6px;
-  max-width: min(100%, 460px);
-  padding: 5px 10px;
+/* 空状态只留一个轻量「下载位置」胶囊：左边点开直接打开文件夹（原顶栏「打开下载位置」），
+   右边小齿轮才弹设置窗（改位置 / 默认此位置），两段共用一颗胶囊不占顶栏 */
+.idle-tip .idle-dir-pill {
+  display: inline-flex; align-items: stretch;
+  max-width: min(100%, 480px);
   border: 1px solid var(--line);
   border-radius: 20px;
   background: var(--surface);
-  color: var(--text-2);
-  font-size: 11.5px; font-family: inherit;
-  cursor: pointer; text-decoration: none;
-  transition: border-color .14s ease, color .14s ease, background .14s ease;
+  overflow: hidden;
+  transition: border-color .14s ease, background .14s ease;
 }
-.idle-tip .idle-dir:hover {
-  color: var(--text); border-color: #d6d3d1; background: #f5f4f2;
-  text-decoration: none;
+.idle-tip .idle-dir-pill:hover {
+  border-color: #d6d3d1;
+  background: #f5f4f2;
 }
-.idle-dir svg { flex: 0 0 auto; color: var(--hint); }
+.idle-dir-pill button {
+  display: inline-flex; align-items: center;
+  border: none; background: none; padding: 0;
+  font-family: inherit; font-size: 11.5px;
+  color: var(--text-2); cursor: pointer;
+}
+.idle-dir-pill button:focus-visible { outline: 2px solid #c9c4bc; outline-offset: -2px; }
+.idle-tip .idle-dir { gap: 6px; padding: 5px 8px 5px 10px; min-width: 0; }
+.idle-dir svg { flex: 0 0 auto; color: var(--hint); transition: color .14s ease; }
 .idle-dir-t { flex: 0 0 auto; }
 .idle-dir-p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--hint); }
-.idle-dir-a { flex: 0 0 auto; color: var(--hint); }
+.idle-dir-a { flex: 0 0 auto; color: var(--hint); margin-left: -1px; }
+.idle-tip .idle-dir-set {
+  flex: 0 0 auto;
+  padding: 5px 9px 5px 8px;
+  border-left: 1px solid var(--line);
+  color: var(--hint);
+  transition: color .14s ease, background .14s ease;
+}
+.idle-tip .idle-dir:hover, .idle-tip .idle-dir-set:hover { color: var(--text); }
+.idle-tip .idle-dir:hover svg { color: var(--text-2); }
+.idle-tip .idle-dir-set:hover { background: rgba(0, 0, 0, .035); }
 
 /* 下载位置小弹窗 */
 .dir-card { max-width: 420px; }

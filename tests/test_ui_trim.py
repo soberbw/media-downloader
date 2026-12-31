@@ -132,9 +132,20 @@ def main():
             check(dirbtn.is_visible() and tmp in dirbtn.inner_text()
                   and dirbtn.locator("svg").count() == 1,
                   "空态只留带文件夹小图标的「下载位置」入口: %r" % dirbtn.inner_text())
+            check(page.locator("#idleDirSet").is_visible()
+                  and page.locator("#idleDirSet svg").count() == 1,
+                  "胶囊右段是下载位置设置小齿轮")
+            calls.clear()
             dirbtn.click()
+            page.wait_for_timeout(250)
+            check(any(p == "open" for p, b in calls)
+                  and not page.locator("#dirPop").evaluate("e => e.classList.contains('on')"),
+                  "点胶囊左段直接打开下载文件夹（原顶栏打开下载位置并过来了）: %r" % (calls,))
+            calls.clear()
+            page.locator("#idleDirSet").click()
             page.wait_for_timeout(300)
-            check(page.locator("#dirPop").is_visible(), "点下载位置弹出位置设置窗")
+            check(page.locator("#dirPop").evaluate("e => e.classList.contains('on')"),
+                  "点小齿轮弹出位置设置窗")
             check(page.locator("#dirPopPath").input_value() == tmp, "弹窗里显示当前下载位置")
             check(page.locator("#dirDefault").is_checked(), "「默认此位置」默认勾着")
             calls.clear()
@@ -154,6 +165,14 @@ def main():
             page.wait_for_timeout(250)
             check(any(p == "config" and b.get("out_dir_ask") is False for p, b in calls),
                   "重新勾上：恢复默认用这个位置")
+            calls.clear()
+            page.locator("#dirPopOpen").click()
+            page.wait_for_timeout(300)
+            check(any(p == "open" for p, b in calls)
+                  and not page.locator("#dirPop").evaluate("e => e.classList.contains('on')"),
+                  "弹窗里「打开文件夹」也能打开并收起弹窗")
+            page.locator("#idleDirSet").click()
+            page.wait_for_timeout(250)
             page.locator("#closeDirPop").click()
             page.wait_for_timeout(250)
             check(not page.locator("#dirPop").evaluate("e => e.classList.contains('on')"),
@@ -166,12 +185,15 @@ def main():
             page.wait_for_timeout(350)
             check(page.locator("#idleTip").is_visible(), "切回链接下载页空态提示回来")
 
-            # —— 2. 顶栏：历史 / 打开下载位置 / 设置 / 投喂（最右，样式与旁边一致） ——
+            # —— 2. 顶栏：历史 / 设置 / 投喂（最右，样式与旁边一致）；打开下载位置已并到空态胶囊 ——
             order = page.evaluate(
                 '''() => [...document.querySelectorAll('.head-actions button')].map(b => b.id)''')
-            check(order == ["openHist", "openDir", "openSet", "openTip"],
+            check(order == ["openHist", "openSet", "openTip"],
                   "顶栏按钮顺序：%r" % order)
-            styles = page.evaluate('''() => ["openHist", "openDir", "openSet", "openTip"].map(id => {
+            check(page.locator("#openDir").count() == 0
+                  and "打开下载位置" not in page.locator("header").inner_text(),
+                  "顶栏不再单独占一个「打开下载位置」")
+            styles = page.evaluate('''() => ["openHist", "openSet", "openTip"].map(id => {
               const s = getComputedStyle(document.getElementById(id));
               return [s.fontSize, s.height, s.paddingLeft, s.color, s.borderColor].join("|");
             })''')

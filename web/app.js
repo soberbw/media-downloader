@@ -47,7 +47,7 @@ const $ = (s) => document.querySelector(s);
   wire();
 
   if (shell === "electron" && window.appControls && typeof window.appControls.onOpenDir === "function") {
-    window.appControls.onOpenDir(() => { const b = document.getElementById("openDir"); if (b) b.click(); });
+    window.appControls.onOpenDir(() => { openOutDir(); });
   }
   // 常驻后台只有桌面壳做得到（要托盘图标），浏览器里不摆这个选项
   if (shell === "electron" && window.appControls
@@ -991,7 +991,7 @@ function notifyDone(n) {
   }
   toast(`${n} 项已完成`, 5600, {
     label: "打开文件夹",
-    fn: () => { const b = $("#openDir"); if (b) b.click(); },
+    fn: () => { openOutDir(); },
   });
 }
 
@@ -1064,14 +1064,26 @@ function renderIdleTip() {
   if (!dir) { el.dataset.sig = ""; el.innerHTML = ""; return; }
   if (el.dataset.sig === dir) return;
   el.dataset.sig = dir;
-  el.innerHTML = '<button type="button" id="idleDir" class="idle-dir" title="下载位置设置">'
+  // 一个胶囊两段：左边点一下就打开文件夹（原顶栏「打开下载位置」并到这里），
+  // 右边小齿轮才弹设置窗（改位置 / 默认此位置），不再占顶栏位置
+  el.innerHTML = '<div class="idle-dir-pill">'
+    + '<button type="button" id="idleDir" class="idle-dir" title="打开下载位置">'
     + '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"'
     + ' stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
     + '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
     + '</svg><span class="idle-dir-t">下载位置</span><span class="idle-dir-p">' + esc(dir) + '</span>'
-    + '<span class="idle-dir-a" aria-hidden="true">›</span></button>';
+    + '<span class="idle-dir-a" aria-hidden="true">›</span></button>'
+    + '<button type="button" id="idleDirSet" class="idle-dir-set" title="下载位置设置：更改位置 / 默认此位置"'
+    + ' aria-label="下载位置设置">'
+    + '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"'
+    + ' stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<circle cx="12" cy="12" r="3"/>'
+    + '<path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'
+    + '</svg></button></div>';
   const b = $("#idleDir");
-  if (b) b.onclick = openDirPop;
+  if (b) b.onclick = openOutDir;
+  const st = $("#idleDirSet");
+  if (st) st.onclick = openDirPop;
 }
 
 /* 破坏性操作的两步确认：第一下把按钮改成「再点一次确认」，3 秒不点自动还原。
@@ -2014,6 +2026,15 @@ function openDirPop() {
   if (def) def.checked = !cfg.out_dir_ask;
   showDrawer("#dirPop", "#closeDirPop");
 }
+async function openOutDir() {
+  const r = await post("/api/open", {});
+  if (!r || !r.ok) toast((r && r.error) || "打不开");
+}
+const _dirOpenBtn = $("#dirPopOpen");
+if (_dirOpenBtn) _dirOpenBtn.onclick = async () => {
+  await openOutDir();
+  closeAllDrawers();
+};
 const _dirPickBtn = $("#dirPopPick");
 if (_dirPickBtn) _dirPickBtn.onclick = async () => {
   const picked = await openPicker(_dirPickBtn, "更改…");
@@ -2161,11 +2182,6 @@ function closeAllDrawers(instant) {
     drawerTrigger = null;
   }
 }
-
-$("#openDir").onclick = async () => {
-  const r = await post("/api/open", {});
-  if (!r.ok) toast(r.error || "打不开");
-};
 
 $("#openSet").onclick = openDrawer;
 $("#closeSet").onclick = closeAllDrawers;

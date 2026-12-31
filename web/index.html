@@ -34,7 +34,6 @@
   <header>
     <div class="head-actions">
       <button class="icon-btn" id="openHist">历史</button>
-      <button class="icon-btn" id="openDir">打开下载位置</button>
       <button class="icon-btn" id="openSet">设置<i class="dot" id="setDot" hidden></i></button>
       <!-- 许可协议要求完整保留：顶部「投喂」按钮、#tipDrawer 弹窗与 /img/tip-qr.jpg 不得删除、隐藏或替换（见 LICENSE 附加条款 1.1） -->
       <button class="icon-btn tip-btn" id="openTip" title="喜欢的话，请作者喝杯咖啡">投喂</button>
@@ -657,6 +656,7 @@
   <div class="drawer-body dir-body">
     <div class="row-c path-row dir-now">
       <input id="dirPopPath" readonly aria-label="当前下载位置">
+      <button type="button" class="pick-btn" id="dirPopOpen" title="在资源管理器里打开这个文件夹">打开文件夹</button>
       <button type="button" class="pick-btn" id="dirPopPick">更改…</button>
     </div>
     <label class="chip dir-def" id="dirDefChip">

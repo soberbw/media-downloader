@@ -4489,7 +4489,17 @@ body.tab-creator .idle-tip { display: none; }
   transition: color .14s ease, background .14s ease;
 }
 .idle-dir-pill button:focus-visible { outline: 2px solid #c9c4bc; outline-offset: -2px; }
-.idle-tip .idle-dir { gap: 6px; padding: 0 11px 0 11px; min-width: 0; }
+.idle-tip .idle-dir { position: relative; gap: 6px; padding: 0 11px 0 11px; min-width: 0; }
+/* 悬停时划线要一整条（原来的 text-decoration 落在每个 span 上会断成几截） */
+.idle-tip .idle-dir::after {
+  content: "";
+  position: absolute; left: 30px; right: 11px; bottom: 5px;
+  height: 1px; border-radius: 1px;
+  background: currentColor; opacity: 0;
+  pointer-events: none;
+  transition: opacity .14s ease;
+}
+.idle-tip .idle-dir:hover::after { opacity: .42; }
 .idle-dir svg { flex: 0 0 auto; color: var(--hint); transition: color .14s ease; }
 .idle-dir-t { flex: 0 0 auto; }
 .idle-dir-p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--hint); font-size: 11px; }

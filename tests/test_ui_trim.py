@@ -136,16 +136,21 @@ def main():
             check(page.locator("#idleDirSet").is_visible()
                   and page.locator("#idleDirSet svg").count() == 1,
                   "胶囊右段是下载位置设置小齿轮")
+            before_line = page.evaluate("getComputedStyle(document.querySelector('#idleDir'), '::after').opacity")
             dirbtn.hover()
-            page.wait_for_timeout(120)
+            page.wait_for_timeout(180)
             deco = page.evaluate("""() => {
               const b = document.querySelector('#idleDir');
               const s = getComputedStyle(b);
               const span = getComputedStyle(b.querySelector('.idle-dir-p'));
-              return [s.textDecorationLine, span.textDecorationLine];
+              const line = getComputedStyle(b, '::after');
+              return [s.textDecorationLine, span.textDecorationLine, line.opacity,
+                      line.height, line.left, line.right];
             }""")
-            check(deco == ["none", "none"],
-                  "鼠标移上去胶囊不出现断断续续的下划线: %r" % (deco,))
+            check(deco[0] == "none" and deco[1] == "none" and before_line == "0"
+                  and float(deco[2]) > 0.2 and deco[3] == "1px"
+                  and deco[4] != "auto" and deco[5] != "auto",
+                  "鼠标移上去是一整条连续下划线（不再逐段断开）: %r %r" % (before_line, deco))
             calls.clear()
             dirbtn.click()
             page.wait_for_timeout(250)

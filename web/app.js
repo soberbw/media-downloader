@@ -5424,19 +5424,23 @@ function renderCreator() {
   }
 
   if (!cItems.length) {
+    // 上面提示行已经把原因说清楚了，下面就不再重复一句，免得同一件事显示两遍
+    const hintNow = $("#cHint");
+    const explained = !!(hintNow && hintNow.textContent.trim());
     if (cCreator) {
       if (bar) bar.hidden = true;
       const why = cKind === "likes" ? "对方没公开「喜欢」列表，或者列表是空的"
         : cKind === "music" ? "这条主页的作品里没找到可下载的原声"
         : "这个主页没有可下载的作品";
       box.innerHTML = cHeadHTML(false) +
-        '<div class="mempty">' + esc(why) + '</div>';
+        (explained ? "" : '<div class="mempty">' + esc(why) + '</div>');
       bindCreatorChrome();
       syncCreatorSel();
       return;
     }
     // 还没搜过：占位符已经说了怎么用，下面不再重复一句灰字
-    box.innerHTML = cQueryText ? '<div class="mempty">没找到，换个名字，或直接粘贴主页 / 合集链接</div>' : "";
+    box.innerHTML = (cQueryText && !explained)
+      ? '<div class="mempty">没找到，换个名字，或直接粘贴主页 / 合集链接</div>' : "";
     syncCreatorSel();
     return;
   }

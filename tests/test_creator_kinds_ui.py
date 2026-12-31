@@ -210,7 +210,8 @@ def main():
             pg.locator('#cTypes .ctype[data-k="likes"]').click()
             pg.wait_for_function(
                 "() => (document.querySelector('.chead')||{}).textContent.includes('影视飓风') "
-                "&& (document.querySelector('#cResults')||{}).textContent.includes('没公开')",
+                "&& (((document.querySelector('#cHint')||{}).textContent || '') + "
+                "((document.querySelector('#cResults')||{}).textContent || '')).includes('没公开')",
                 timeout=8000)
             last = state["resolve"][-1]
             check(last.get("kind") == "likes" and last.get("q") == BILI,
@@ -218,6 +219,12 @@ def main():
             check(pg.locator("#cTypes .ctype").count() == 3,
                   "喜欢列表为空/没公开时，头像和标签还在，能切回去")
             check(pg.locator("#cTypes .ctype.on").inner_text() == "喜欢", "标签停在喜欢")
+            one = pg.evaluate("""() => {
+              const t = ((document.querySelector('#cHint')||{}).textContent || '') +
+                        ((document.querySelector('#cResults')||{}).textContent || '');
+              return t.split('没公开').length - 1;
+            }""")
+            check(one == 1, "「喜欢没公开」只提示一次，提示行和空列表下面不重复")
 
             pg.locator('#cTypes .ctype[data-k="collections"]').click()
             pg.wait_for_selector(".ccol", timeout=8000)
